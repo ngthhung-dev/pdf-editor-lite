@@ -3,7 +3,7 @@
 Chạy:  python packaging/make_icon.py [thư mục ra]   (mặc định: assets/; cần Pillow, phông Arial Bold của Windows)
 Ra:    app_icon.ico (16–256, mỗi cỡ vẽ riêng, lưu PNG), app_icon.png (256), app_icon_1024.png, preview.png.
 
-Vẽ trên lưới 256, phóng 4 lần rồi thu nhỏ cho mịn. Cỡ 16–24 không dùng chữ thu nhỏ (bị nhoè) mà vẽ nhãn và chữ PDF
+Vẽ trên lưới 256, phóng 4 lần rồi thu nhỏ cho mịn. Cỡ 16–48 không dùng chữ thu nhỏ (bị nhoè) mà vẽ nhãn và chữ PDF
 bằng phông điểm ảnh. Mọi nét phải nằm trong lưới 0–256 (có lề), nếu không sẽ bị cắt mép khi xuất ảnh."""
 import io
 import math
@@ -122,8 +122,53 @@ def draw_small(size: int) -> Image.Image:
     return im
 
 
+def bold_glyph(d: ImageDraw.ImageDraw, ch: str, x: int, y: int, w: int, h: int, t: int, fill) -> None:
+    """Chữ P / D / F nét đậm t điểm ảnh, vẽ bằng các khối chữ nhật cho sắc nét; góc ngoài bên phải bỏ 1 điểm ảnh cho
+    mềm."""
+    def box(x0, y0, x1, y1):                      # [x0, x1) x [y0, y1)
+        if x1 > x0 and y1 > y0:
+            d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=fill)
+    box(x, y, x + t, y + h)                       # thân dọc bên trái
+    if ch == "F":
+        ym = y + (h * 4) // 9
+        box(x, y, x + w, y + t)
+        box(x, ym, x + w - 1, ym + t)
+    elif ch == "P":
+        ym = y + (h * 5) // 9                     # bụng chữ P chiếm hơn nửa chiều cao
+        box(x, y, x + w - 1, y + t)
+        box(x, ym, x + w - 1, ym + t)
+        box(x + w - t, y + 1, x + w, ym + t - 1)
+    elif ch == "D":
+        box(x, y, x + w - 1, y + t)
+        box(x, y + h - t, x + w - 1, y + h)
+        box(x + w - t, y + 1, x + w, y + h - 1)
+
+
+# Cỡ 32–48: chữ thu nhỏ từ phông thường bị nhoè nên vẽ chữ PDF nét đậm theo từng điểm ảnh. Nhãn giữ đúng chỗ của bản
+# lớn (mép phải ~176, mép dưới ~190 trên lưới 256) để không đè bút.
+# cỡ ảnh -> (x nhãn, y nhãn, rộng nhãn, cao nhãn, rộng chữ, cao chữ, nét, khoảng cách chữ)
+MID = {24: (1, 8, 20, 11, 5, 8, 2, 1), 32: (0, 11, 22, 12, 6, 8, 2, 1), 40: (2, 15, 25, 14, 7, 10, 2, 1), 48: (3, 20, 30, 15, 8, 11, 2, 2)}
+
+
+def draw_mid(size: int) -> Image.Image:
+    im = draw(size, label=False)
+    lx, ly, lw, lh, gw, gh, t, gap = MID[size]
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([lx, ly, lx + lw - 1, ly + lh - 1], radius=2, fill=RED + (255,))
+    x = lx + (lw - (3 * gw + 2 * gap)) // 2
+    y = ly + (lh - gh) // 2
+    for ch in "PDF":
+        bold_glyph(d, ch, x, y, gw, gh, t, WHITE + (255,))
+        x += gw + gap
+    return im
+
+
 def icon(size: int) -> Image.Image:
-    return draw_small(size) if size in SMALL else draw(size)
+    if size in MID:
+        return draw_mid(size)
+    if size in SMALL:
+        return draw_small(size)
+    return draw(size)
 
 
 def write_ico(path: str, images: list) -> None:
