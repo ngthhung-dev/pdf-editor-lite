@@ -386,16 +386,20 @@ def paint_app_icon(size: int = 256) -> QPixmap:
         p.setFont(f)
         p.setPen(QColor("#FFFFFF"))
         p.drawText(lab, Qt.AlignCenter, "PDF")
-    # bút xanh chéo góc dưới phải (cùng số đo với packaging/make_icon.py: ngòi 32, thân 90, đuôi không chạm mép)
+    # bút xanh chéo góc dưới phải (cùng số đo với packaging/make_icon.py: mũi bút trong tờ giấy, đuôi trong khung ảnh)
     p.save()
-    p.translate(146, 240)
+    if small:
+        p.translate(146, 226)
+        w, nib, body = 34, 30, 80
+    else:
+        p.translate(148, 232)
+        w, nib, body = 28, 30, 92
     p.rotate(-45)
-    w = 37 if small else 32
-    p.setPen(QPen(QColor("#FFFFFF"), 3.5))
+    p.setPen(QPen(QColor("#FFFFFF"), 3))
     p.setBrush(QColor(11, 87, 208))
-    p.drawPolygon(QPolygonF([QPointF(0, 0), QPointF(32, -w / 2), QPointF(32, w / 2)]))
+    p.drawPolygon(QPolygonF([QPointF(0, 0), QPointF(nib, -w / 2), QPointF(nib, w / 2)]))
     p.setBrush(QColor(26, 115, 232))
-    p.drawRect(QRectF(32, -w / 2, 90, w))
+    p.drawRect(QRectF(nib, -w / 2, body, w))
     p.restore()
     p.end()
     return pm

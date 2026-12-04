@@ -19,27 +19,27 @@ RED, BLUE, BLUE_D, WHITE = (217, 48, 37), (26, 115, 232), (11, 87, 208), (255, 2
 EDGE, FOLD = (176, 184, 196), (226, 231, 238)
 FONT = r"C:\Windows\Fonts\arialbd.ttf"
 
-# Bút xanh chéo 45° ở góc dưới phải, ngòi giữ ở (146, 240) để không đè lên nhãn PDF. Đuôi bút (kể cả nửa bề ngang và
-# viền trắng) phải cách mép phải >= ~6 đơn vị: bản cũ dài 152, rộng 40 nên đuôi vươn tới x ≈ 271 và bị cắt mất một
-# đoạn. Thu cả bút còn 80% (ngòi 32, thân 90, rộng 32).
-PEN_TIP = (146, 240)        # đầu ngòi
-PEN_NIB = 32                # dài ngòi
-PEN_BODY = 90               # dài thân
-PEN_W, PEN_W_SMALL = 32, 37
+# Bút xanh chéo 45° ở góc dưới phải, dáng thon. Ràng buộc:
+# - mũi bút (kể cả viền trắng) nằm trong tờ giấy: viền xám vẽ vào phía trong nên mép trong ở y = 239 (cỡ 16–24: 232);
+# - đuôi bút được thò ra ngoài tờ giấy nhưng phải nằm trong khung ảnh 0–256 (bản đầu đuôi vươn tới x ≈ 271, bị cắt);
+# - thân bút không chạm nhãn PDF (góc bo tâm (162, 176), bán kính 14).
+PEN = {"tip": (148, 232), "nib": 30, "body": 92, "w": 28}
+PEN_SMALL = {"tip": (146, 226), "nib": 30, "body": 80, "w": 34}
+PEN_OUTLINE, PEN_OUTLINE_SMALL = 3, 5     # bề dày viền trắng phía ngoài bút (đơn vị lưới 256)
 
 
-def pen_polys(width: float):
+def pen_polys(pen: dict):
     a = math.radians(-45)
     ux, uy = math.cos(a), math.sin(a)          # hướng thân bút (lên phải)
     nx, ny = -uy, ux
-    tipx, tipy = PEN_TIP
-    bx, by = tipx + ux * PEN_NIB, tipy + uy * PEN_NIB          # chỗ ngòi nối thân
-    ex, ey = bx + ux * PEN_BODY, by + uy * PEN_BODY            # đuôi bút
-    hw = width / 2
+    tipx, tipy = pen["tip"]
+    bx, by = tipx + ux * pen["nib"], tipy + uy * pen["nib"]    # chỗ ngòi nối thân
+    ex, ey = bx + ux * pen["body"], by + uy * pen["body"]      # đuôi bút
+    hw = pen["w"] / 2
     body = [(bx + nx * hw, by + ny * hw), (ex + nx * hw, ey + ny * hw), (ex - nx * hw, ey - ny * hw),
             (bx - nx * hw, by - ny * hw)]
     tip = [(bx + nx * hw, by + ny * hw), (tipx, tipy), (bx - nx * hw, by - ny * hw)]
-    cx, cy = ex - ux * 20, ey - uy * 20                         # vạch ngăn đầu bút
+    cx, cy = ex - ux * pen["w"] * 0.6, ey - uy * pen["w"] * 0.6  # vạch ngăn đầu bút
     cap = [(cx + nx * hw, cy + ny * hw), (cx - nx * hw, cy - ny * hw)]
     return body, tip, cap
 
@@ -60,12 +60,15 @@ def draw(size: int, label: bool = True) -> Image.Image:
               fill=FOLD, outline=EDGE, width=edge_w)
     d.line([tuple(P(x1 - f, y0)), tuple(P(x1, y0 + f))], fill=EDGE, width=edge_w)
     # viền trắng của bút vẽ trước nhãn: nhãn đè lên viền nên góc nhãn không bị viền xén mất
-    body, tip, cap = pen_polys(PEN_W_SMALL if small else PEN_W)
-    ow = (12 if small else 6) * k                  # bề dày viền trắng phía ngoài bút
-    for poly in (body, tip):
+    body, tip, cap = pen_polys(PEN_SMALL if small else PEN)
+    ow = (PEN_OUTLINE_SMALL if small else PEN_OUTLINE) * k
+    for poly in (body, tip):                       # viền đều, góc tròn: cạnh dày 2*ow + chấm tròn bán kính ow ở mỗi đỉnh
         pts = [tuple(P(*p)) for p in poly]
         d.polygon(pts, fill=WHITE)
-        d.line(pts + [pts[0]], fill=WHITE, width=max(2, round(ow * 2)), joint="curve")
+        for a, b in zip(pts, pts[1:] + pts[:1]):
+            d.line([a, b], fill=WHITE, width=max(2, round(ow * 2)))
+        for x, y in pts:
+            d.ellipse([x - ow, y - ow, x + ow, y + ow], fill=WHITE)
     # nhãn PDF đỏ (lấn ra ngoài mép trái tờ giấy cho nổi)
     if label and not small:
         lab = (14, 112, 176, 190)
@@ -78,7 +81,7 @@ def draw(size: int, label: bool = True) -> Image.Image:
     d.polygon([tuple(P(*p)) for p in body], fill=BLUE)
     d.polygon([tuple(P(*p)) for p in tip], fill=BLUE_D)
     if not small:
-        d.line([tuple(P(*p)) for p in cap], fill=WHITE, width=max(2, round(6 * k)))
+        d.line([tuple(P(*p)) for p in cap], fill=WHITE, width=max(2, round(PEN_OUTLINE * k)))
     return im.resize((size, size), Image.LANCZOS)
 
 
