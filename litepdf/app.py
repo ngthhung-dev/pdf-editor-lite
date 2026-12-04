@@ -3406,11 +3406,9 @@ class MainWindow(QMainWindow):
                          f"<h2 style='margin:2px 0'>{APP_NAME}</h2>"
                          f"<p><b>{APP_NAME} by {AUTHOR}</b><br>Phiên bản {VERSION_TEXT} · lõi PDF: PyMuPDF {pymupdf.VersionBind}<br>"
                          f"{COPYRIGHT}<br>Liên hệ: {CONTACT_EMAIL} · {CONTACT_PHONE}</p>"
-                         "<p>Trình xem và chỉnh sửa PDF gọn nhẹ. Cách dùng: Trợ giúp → Hướng dẫn sử dụng (F1).</p>"
+                         "<p>Trình xem và chỉnh sửa PDF đa năng miễn phí. Cách dùng: Trợ giúp → Hướng dẫn sử dụng (F1).</p>"
                          "<h3 style='color:#1a56c4;margin:12px 0 2px 0'>Tình trạng các thành phần trên máy này</h3>"
-                         + self.component_status() + self._startup_report() +
-                         "<p style='color:#5f6368'>Mã nguồn dùng PyMuPDF (giấy phép AGPL) và pyHanko (MIT): dùng nội bộ "
-                         "thoải mái, nếu phát hành cho người khác cần kèm mã nguồn.</p>")
+                         + self.component_status() + self._startup_report())
         from .dialogs import fit_dialog, center_on_parent
         fit_dialog(d, 720, 640)
         center_on_parent(d)
