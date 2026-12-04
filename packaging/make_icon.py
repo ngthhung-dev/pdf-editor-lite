@@ -41,7 +41,8 @@ def pen_polys(pen: dict):
     tip = [(bx + nx * hw, by + ny * hw), (tipx, tipy), (bx - nx * hw, by - ny * hw)]
     cx, cy = ex - ux * pen["w"] * 0.6, ey - uy * pen["w"] * 0.6  # vạch ngăn đầu bút
     cap = [(cx + nx * hw, cy + ny * hw), (cx - nx * hw, cy - ny * hw)]
-    return body, tip, cap
+    neck = [(bx + nx * hw, by + ny * hw), (bx - nx * hw, by - ny * hw)]   # vạch trắng tách ngòi với thân
+    return body, tip, cap, neck
 
 
 def draw(size: int, label: bool = True) -> Image.Image:
@@ -60,7 +61,7 @@ def draw(size: int, label: bool = True) -> Image.Image:
               fill=FOLD, outline=EDGE, width=edge_w)
     d.line([tuple(P(x1 - f, y0)), tuple(P(x1, y0 + f))], fill=EDGE, width=edge_w)
     # viền trắng của bút vẽ trước nhãn: nhãn đè lên viền nên góc nhãn không bị viền xén mất
-    body, tip, cap = pen_polys(PEN_SMALL if small else PEN)
+    body, tip, cap, neck = pen_polys(PEN_SMALL if small else PEN)
     ow = (PEN_OUTLINE_SMALL if small else PEN_OUTLINE) * k
     for poly in (body, tip):                       # viền đều, góc tròn: cạnh dày 2*ow + chấm tròn bán kính ow ở mỗi đỉnh
         pts = [tuple(P(*p)) for p in poly]
@@ -80,6 +81,7 @@ def draw(size: int, label: bool = True) -> Image.Image:
     # thân và ngòi bút (không chạm nhãn)
     d.polygon([tuple(P(*p)) for p in body], fill=BLUE)
     d.polygon([tuple(P(*p)) for p in tip], fill=BLUE_D)
+    d.line([tuple(P(*p)) for p in neck], fill=WHITE, width=max(2, round(ow)))   # kẻ trắng tách ngòi với thân
     if not small:
         d.line([tuple(P(*p)) for p in cap], fill=WHITE, width=max(2, round(PEN_OUTLINE * k)))
     return im.resize((size, size), Image.LANCZOS)
