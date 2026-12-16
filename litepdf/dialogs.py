@@ -2647,12 +2647,14 @@ class TranslateDialog(QDialog):
         else:
             self.target.setEditText(want)
         self.target.lineEdit().setPlaceholderText("Chọn hoặc gõ tên ngôn ngữ bất kỳ")
-        fl.addRow("Dịch sang:", self.target)
         self.source = QComboBox()
         self.source.addItem("Tự nhận diện", "")
         for code, vi, _en in T.LANGS:
             self.source.addItem(vi, code)
+        # ngôn ngữ gốc đứng trước ngôn ngữ dịch (đọc theo chiều dịch: từ … sang …)
         fl.addRow("Ngôn ngữ gốc:", self.source)
+        fl.addRow("Dịch sang:", self.target)
+        QWidget.setTabOrder(self.source, self.target)
         self.domain = QComboBox()
         for key, vi, _en in T.DOMAINS:
             self.domain.addItem(vi, key)
