@@ -259,6 +259,36 @@ def _fix_tall_words(spans: list) -> None:
         s["size"] = s["size"] * k
 
 
+_BULLET_MISREAD = set("se0o°*«»©®•·")
+
+
+def _fix_bullet(page, row: list) -> None:
+    """Dấu đầu dòng "•" (chấm tròn đặc) OCR hay đọc thành "s", "e", "o", "*": mẩu một ký tự đứng đầu dòng, cách chữ sau
+    một khoảng, mực là một chấm tròn đặc nhỏ hơn chữ → ghi lại đúng là "•"."""
+    if len(row) < 2:
+        return
+    s = row[0]
+    tx = s["text"].strip()
+    if len(tx) != 1 or tx not in _BULLET_MISREAD:
+        return
+    b = pymupdf.Rect(s["bbox"])
+    if pymupdf.Rect(row[1]["bbox"]).x0 - b.x1 < 0.25 * s["size"]:
+        return
+    try:
+        import numpy as np
+        pix = page.get_pixmap(dpi=200, clip=b + (-1, -1, 1, 1), colorspace=pymupdf.csGRAY)
+        a = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width] < 128
+    except Exception:
+        return
+    ys, xs = np.nonzero(a)
+    if len(ys) < 6:
+        return
+    h, w = ys.max() - ys.min() + 1, xs.max() - xs.min() + 1
+    fill = a[ys.min():ys.max() + 1, xs.min():xs.max() + 1].mean()
+    if 0.65 <= w / h <= 1.5 and fill >= 0.6 and h * 72 / 200 < 0.6 * s["size"]:
+        s["text"] = s["text"].replace(tx, "•")
+
+
 def _lines(page, ocr: bool = False) -> list:
     """Các dòng chữ ngang nhìn thấy được: [(khung, [span...])].
     ocr: trang bản scan đã OCR, lấy cả lớp chữ ẩn (chữ nhìn thấy nằm trong ảnh)."""
@@ -306,6 +336,8 @@ def _lines(page, ocr: bool = False) -> list:
             if not changed:
                 break
         rows = [r for r in rows if r]
+        for r in rows:
+            _fix_bullet(page, r)
     for spans in rows:
         # khoảng trống lớn giữa hai mẩu chữ (cột, ô của bảng): tách thành khung riêng để mỗi phần đứng đúng chỗ
         groups: list[list] = []
@@ -576,7 +608,8 @@ def _ocr_lines(page, lines: list) -> list:
             if not s["text"].strip():
                 continue
             punct = all(ch in ",.:;)(-–—/" for ch in s["text"].strip())
-            if punct or (_ocr_word_ok(s["text"]) and not handwritten(s)):
+            # dấu câu giữ làm chữ, trừ nét bút màu OCR đọc thành dấu (vòng khoanh số mục đọc thành ")")
+            if (punct and not (handwritten(s) and ink_of(s)[1] > 45)) or (_ocr_word_ok(s["text"]) and not handwritten(s)):
                 cur.append(s)
             elif cur:
                 parts.append(cur)
@@ -602,6 +635,18 @@ def _ocr_lines(page, lines: list) -> list:
     info = []
     for r, words in kept:
         texts = [tools.vi_fix_spaces(" ".join(s["text"].split())) for s in words]
+        # nét bút màu gạch ngang qua chữ in: OCR đọc chỗ nét bút đè thành dấu "-" dính chữ ("-Bên-A."). Nét bút đã giữ
+        # làm hình đè lên chữ, chữ trong Word bỏ các dấu "-" đó
+        for j, s in enumerate(words):
+            if "-" in texts[j]:
+                try:
+                    col = ink_of(s)[1]
+                except Exception:
+                    col = 0.0
+                if col > 10:
+                    fixed = re.sub(r"(?<=\w)-(?=\w)", " ", texts[j])
+                    fixed = re.sub(r"^-+(?=\w)", "", fixed)
+                    texts[j] = fixed or texts[j]
         sw = [ink_of(s)[0] for s in words]
         text = " ".join(texts)
         fit = r.width / max(0.1, _text_width(mf, text, 1.0))
@@ -736,6 +781,17 @@ def _ocr_pictures(page, spans_all: list, kept_ids: set, dpi: int) -> list:
     arr = np.frombuffer(pix.samples, np.uint8).reshape(H, pix.stride)[:, :W * 3].reshape(H, W, 3).astype(np.int16)
     lo, hi = arr.min(axis=2), arr.max(axis=2)
     ink = (lo < 150) | (((hi - lo) > 30) & (lo < 225))      # mực đen + mực màu nhạt (bút bi xanh)
+    # ký hiệu OCR thấy mà không thành chữ (dấu đầu dòng "+", "➢" in nét mảnh, nhạt): nhận cả mực xám nhạt trong khung đó,
+    # không thì bị coi là đốm bụi và mất
+    for s in spans_all:
+        tx = s["text"].strip()
+        if id(s) in kept_ids or not tx or len(tx) > 2 or any(c.isalnum() for c in tx):
+            continue
+        b = pymupdf.Rect(s["bbox"])
+        y0, y1 = int(max(0, b.y0 * k)), int(min(H, b.y1 * k + 1))
+        x0, x1 = int(max(0, b.x0 * k)), int(min(W, b.x1 * k + 1))
+        if y1 > y0 and x1 > x0:
+            ink[y0:y1, x0:x1] |= lo[y0:y1, x0:x1] < 205
     # mỗi điểm mực thuộc về từ OCR gần nhất (khung nới lên cho dấu thanh, xuống cho chân chữ); từ đó thành chữ trong
     # Word thì điểm mực bỏ đi, không thì giữ làm hình. Hai dòng sát nhau: điểm thuộc dòng gần hơn (không tô lẹm dòng kia)
     # OCR đọc trùng một dòng hai lần (bản trùng không thành chữ): mực của bản trùng cũng là của dòng đã thành chữ
@@ -750,10 +806,18 @@ def _ocr_pictures(page, spans_all: list, kept_ids: set, dpi: int) -> list:
     own_kept = np.zeros((H, W), bool)
     ys = np.arange(H, dtype=np.float32)[:, None] / k
     xs = np.arange(W, dtype=np.float32)[None, :] / k
-    for s in spans_all:
+    def accent_like(s) -> bool:
+        """Mẩu chữ lẻ không thành chữ nằm ngay trên một chữ đã thành chữ (OCR đọc dấu thanh "̀" thành ";", ".", "Ñ")."""
         tx = s["text"].strip()
-        if id(s) not in kept_ids and (not any(c.isalnum() for c in tx) or (len(tx) == 1 and not tx.isdigit())):
-            continue        # dấu câu / ký tự lẻ không thành chữ (OCR đọc dấu thanh thành ";", ".", "Ñ"): mực đó của chữ bên dưới
+        if id(s) in kept_ids or len(tx) > 1 or tx.isdigit():
+            return False
+        b = pymupdf.Rect(s["bbox"])
+        cy = (b.y0 + b.y1) / 2
+        return any(min(b.x1, q.x1) - max(b.x0, q.x0) > 0.3 * b.width and q.y0 - 0.6 * q.height < cy < q.y0 + 0.35 * q.height
+                   for q in kept_r)
+    for s in spans_all:
+        if accent_like(s):
+            continue        # mực đó là dấu của chữ bên dưới
         b = pymupdf.Rect(s["bbox"])
         sz = max(4.0, s["size"])
         x0, x1 = int(max(0, (b.x0 - 1.5) * k)), int(min(W, (b.x1 + 1.5) * k + 1))
@@ -768,9 +832,10 @@ def _ocr_pictures(page, spans_all: list, kept_ids: set, dpi: int) -> list:
         sub[better] = d[better]
         own_kept[y0:y1, x0:x1][better] = id(s) in kept_ids
     # nét nghiêng của chữ in nghiêng ("1" của "172A") thò ra ngoài khung OCR: mực đen chưa thuộc từ nào, sát hai bên
-    # một từ đã thành chữ cũng là của từ đó (mực màu bên cạnh, ví dụ số viết tay "19" sát chữ "ngày", vẫn giữ làm hình)
+    # một từ đã thành chữ và DÍNH LIỀN với nét của từ đó (lan dần từ nét chữ) cũng là của từ đó. Ký hiệu đứng riêng
+    # (dấu đầu dòng "+", "•") và mực màu (số viết tay sát chữ) vẫn giữ làm hình
     neutral = ink & ((hi - lo) <= 30)
-    free = np.isinf(dist)
+    zone = np.zeros((H, W), bool)
     for s in spans_all:
         if id(s) not in kept_ids:
             continue
@@ -780,7 +845,41 @@ def _ocr_pictures(page, spans_all: list, kept_ids: set, dpi: int) -> list:
         for xa, xb in ((b.x0 - mx, b.x0 - 1.5), (b.x1 + 1.5, b.x1 + mx)):
             xa, xb = int(max(0, xa * k)), int(min(W, xb * k + 1))
             if xb > xa and y1 > y0:
-                own_kept[y0:y1, xa:xb] |= neutral[y0:y1, xa:xb] & free[y0:y1, xa:xb]
+                zone[y0:y1, xa:xb] = True
+    zone &= neutral & np.isinf(dist)
+    if zone.any():
+        seed = ink & own_kept
+        grown = np.zeros((H, W), bool)
+        for _i in range(int(0.35 * 14 * k) + 2):
+            d1 = seed | grown
+            nb = d1.copy()
+            nb[1:] |= d1[:-1]
+            nb[:-1] |= d1[1:]
+            nb[:, 1:] |= d1[:, :-1]
+            nb[:, :-1] |= d1[:, 1:]
+            new = nb & zone & ~grown
+            if not new.any():
+                break
+            grown |= new
+        own_kept |= grown
+    # nét bút màu đè lên chữ in (vòng khoanh số mục, gạch ngang cả dòng, chữ viết tay chồng lên chữ): chữ in thành chữ
+    # trong Word, còn nét bút vẫn giữ làm hình đè lên đúng chỗ như bản scan. Chữ in màu (tiêu đề đỏ) không bị nhân đôi:
+    # chỉ tách khi phần lớn mực của từ đó là mực đen
+    colored = ink & ((hi - lo) > 30)
+    if colored.any():
+        for s in spans_all:
+            if id(s) not in kept_ids:
+                continue
+            b = pymupdf.Rect(s["bbox"])
+            y0, y1 = int(max(0, b.y0 * k)), int(min(H, b.y1 * k + 1))
+            x0, x1 = int(max(0, b.x0 * k)), int(min(W, b.x1 * k + 1))
+            if y1 <= y0 or x1 <= x0:
+                continue
+            ci, cc = ink[y0:y1, x0:x1].sum(), colored[y0:y1, x0:x1].sum()
+            if cc and cc < 0.5 * ci:
+                own_kept[y0:y1, x0:x1] &= ~colored[y0:y1, x0:x1]
+        # mực màu chưa thuộc chữ nào cũng không bao giờ bị nhận là nét của chữ in
+        own_kept &= ~(colored & np.isinf(dist))
     keep = ink & ~own_kept
     if not keep.any():
         return []
