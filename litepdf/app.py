@@ -1259,6 +1259,9 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         self.a_split = A("Tách file PDF…", self.split, None, "split", menu=m)
         A("Nhận dạng chữ (OCR) cho bản scan…", self.ocr, menu=m)
+        A("Soát lỗi chữ OCR…", self.ocr_fix_doc, menu=m,
+          tip="Tìm và sửa chữ nhận dạng sai (mất dấu, đọc nhầm, dính chữ) trên trang đã OCR: tự đọc lại, gợi ý, sửa tay, "
+              "hoặc nhờ Gemini.")
         self.a_auto_ocr = A("Tự nhận dạng chữ khi kéo chọn / tìm trên trang scan", self._toggle_auto_ocr, doc=False,
                             menu=m, guard=False,
                             tip="Trang scan hoặc file in ra PDF (chữ là ảnh/nét vẽ): khi kéo chọn chữ hoặc tìm kiếm, app tự đọc "
@@ -3133,6 +3136,18 @@ class MainWindow(QMainWindow):
         if box["err"] or box["res"] is None:
             return self.error("Không nhận dạng được.\n\n" + (box["err"] or "Bộ máy OCR không trả kết quả."))
         out, st = box["res"]
+        fixed_note = ""
+        if o.get("fix_reread") or o.get("fix_review") or o.get("fix_gemini"):
+            fdoc = pymupdf.open(stream=out, filetype="pdf")
+            try:
+                pages = [i for i in range(fdoc.page_count) if tools.is_ocr_page(fdoc[i])]
+                lang = o.get("lang") if o["engine"] == "tesseract" else "vie+eng"
+                n_fix = self._ocr_fix(fdoc, pages, o, lang or "vie+eng")
+                if n_fix:
+                    out = fdoc.tobytes(garbage=3, deflate=True)
+                    fixed_note = f"Đã soát và sửa {n_fix} chữ nhận dạng sai."
+            finally:
+                fdoc.close()
         if t.partner is not None and t.model is not m:
             t.set_active(t.own_viewer)
         m.replace_document(out)
@@ -3154,7 +3169,90 @@ class MainWindow(QMainWindow):
                          + ("…" if len(st["empty"]) > 20 else "") + " (trang trắng hoặc toàn hình).")
         if o["engine"] == "gemini":
             lines.append("Gemini có thể đoán sai chữ nhìn không rõ: nên rà lại con số, tên riêng quan trọng.")
+        if fixed_note:
+            lines.append(fixed_note)
         self.info("\n\n".join(lines))
+
+    def _ocr_fix(self, fdoc, pages: list, o: dict, lang: str) -> int:
+        """Soát lỗi chữ OCR trên fdoc (các trang pages): tự đọc lại, Gemini, hộp soát lỗi. Trả về số chữ đã sửa."""
+        from . import ocrfix as F
+        from . import translate as T
+        from .dialogs import OcrReviewDialog
+        if not pages:
+            return 0
+        reread = bool(o.get("fix_reread")) and bool(tools.tess_languages())
+        prog = QProgressDialog("Đang soát lỗi chữ nhận dạng…", "Dừng", 0, len(pages), self)
+        prog.setWindowTitle(APP_NAME)
+        prog.setWindowModality(Qt.WindowModal)
+        prog.setMinimumDuration(0)
+        prog.setAutoClose(False)
+        prog.setAutoReset(False)
+        stop = {"v": False}
+        prog.canceled.connect(lambda: stop.__setitem__("v", True))
+
+        def on_prog(a, b, what="Đang soát lỗi chữ nhận dạng"):
+            prog.setMaximum(b)
+            prog.setValue(a)
+            prog.setLabelText(f"{what}… trang {a}/{b}")
+            QApplication.processEvents()
+        memory = dict(self.cfg.get("ocr_fixes") or {})
+        try:
+            words = F.analyse(fdoc, pages, lang, memory, reread=reread, progress=on_prog, cancel=lambda: stop["v"])
+            if o.get("fix_gemini") and not stop["v"]:
+                try:
+                    eng = T.make_engine("gemini", self.cfg)
+                    allw = [w for p in pages for w in F.page_words(fdoc, p)]
+                    # giữ các chữ đã phân tích (đã có gợi ý / tự sửa) để Gemini sửa tiếp trên đó
+                    known = {(w.page, round(w.rect.x0), round(w.rect.y0)): w for w in words}
+                    allw = [known.get((w.page, round(w.rect.x0), round(w.rect.y0)), w) for w in allw]
+                    F.gemini_fix(eng, fdoc, pages, allw, note=lambda s: prog.setLabelText(s), offload=self.offload,
+                                 progress=lambda a, b: on_prog(a, b, "Gemini đang sửa chính tả"),
+                                 cancel=lambda: stop["v"])
+                    ids = {id(w) for w in words}
+                    words += [w for w in allw if w.fix is not None and id(w) not in ids]
+                except Exception as e:
+                    prog.close()
+                    self.error("Gemini không sửa được chính tả:\n" + str(e)[:400])
+        finally:
+            prog.close()
+        if not words:
+            return 0
+        if o.get("fix_review"):
+            dlg = OcrReviewDialog(self, fdoc, words)
+            if not dlg.exec():
+                return 0
+            words, learned = dlg.result_words()
+            if learned:
+                memory.update(learned)
+                self.cfg["ocr_fixes"] = memory
+                self.cfg.save()
+        return F.apply_fixes(fdoc, words)
+
+    def ocr_fix_doc(self, t):
+        """Chuyển đổi → Soát lỗi chữ OCR…: soát lỗi lớp chữ OCR của tài liệu đang mở."""
+        from .dialogs import OcrFixOptions
+        m = t.model
+        pages = [i for i in range(m.doc.page_count) if tools.is_ocr_page(m.doc[i])]
+        if not pages:
+            return self.info("Tài liệu này chưa có trang nào được nhận dạng chữ (OCR).\n"
+                             "Chạy Chuyển đổi → Nhận dạng chữ (OCR) cho bản scan trước.")
+        dlg = OcrFixOptions(self, self.cfg, tools.tess_languages())
+        if not dlg.exec():
+            return
+        o = dlg.options()
+        fdoc = pymupdf.open(stream=m.doc.tobytes(), filetype="pdf")
+        try:
+            n = self._ocr_fix(fdoc, pages, o, o["lang"])
+            if n:
+                data = fdoc.tobytes(garbage=3, deflate=True)
+        finally:
+            fdoc.close()
+        if not n:
+            return self.msg("Không có chữ nào được sửa.")
+        if t.partner is not None and t.model is not m:
+            t.set_active(t.own_viewer)
+        m.replace_document(data)
+        self.info(f"Đã sửa {n} chữ nhận dạng sai. Bấm Lưu để ghi file; chuyển sang Word / Excel sẽ dùng chữ đã sửa.")
 
     def compress(self, t):
         o = form_dialog(self, "Nén giảm dung lượng", [
