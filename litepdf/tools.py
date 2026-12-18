@@ -3048,6 +3048,12 @@ def select_words(ordered: list, rules, pa, pb) -> tuple[list, str]:
     Trả về (khung tô, chữ)."""
     if not ordered:
         return [], ""
+    if pa is None or pb is None:          # None: từ chữ đầu tiên / tới chữ cuối cùng của trang (chọn qua nhiều trang)
+        a = 0 if pa is None else nearest_word(ordered, pa)
+        b = len(ordered) - 1 if pb is None else nearest_word(ordered, pb)
+        a, b = sorted((a, b))
+        rects, texts = _sel_lines(ordered[a:b + 1])
+        return rects, "\n".join(texts)
     ca = cell_at(rules, pa) if rules else None
     cb = cell_at(rules, pb) if ca is not None else None
     if ca is not None and cb is not None:
