@@ -16,6 +16,9 @@ from . import tools
 
 EMU = 12700                 # 1 điểm = 12700 EMU
 WORD_MAX = 22 * 72 - 4      # Word chỉ cho khổ giấy tối đa 22 inch mỗi chiều (chừa một chút cho chắc)
+MAX_DPI = 1200
+MAX_PIXELS = 150e6          # trần điểm ảnh của ảnh nền một trang (A4 ở 1200 DPI ≈ 139 triệu)
+HEAVY_DPI = 400             # trên mức này: báo trước file Word sẽ nặng
 
 # phông có sẵn trên Windows: giữ đúng tên; phông lạ đổi sang phông gần giống và kéo giãn chữ cho đúng bề rộng
 _KNOWN = {"arial": "Arial", "timesnewroman": "Times New Roman", "times": "Times New Roman", "calibri": "Calibri",
@@ -194,8 +197,9 @@ def _background(doc, pno: int, lines: list, dpi: int, ocr: bool = False) -> tupl
                             graphics=pymupdf.PDF_REDACT_LINE_ART_NONE, text=pymupdf.PDF_REDACT_TEXT_REMOVE)
     rect = pg.rect
     z = dpi / 72
-    # ảnh nền không quá 4000 điểm ảnh mỗi chiều / 12 triệu điểm ảnh: ảnh quá lớn làm Word báo lỗi khi mở (thiếu bộ nhớ)
-    z = min(z, 4000 / max(rect.width, rect.height), (12e6 / max(1.0, rect.width * rect.height)) ** 0.5)
+    # Ảnh nền theo đúng DPI người dùng chọn (tới 1200). Chỉ chặn khi một trang vượt MAX_PIXELS (≈ A4 ở 1200 DPI) để app
+    # không hết bộ nhớ lúc dựng ảnh (khổ lớn như A3, A2 ở DPI cao). DPI cao làm file Word nặng, Word mở chậm.
+    z = min(z, (MAX_PIXELS / max(1.0, rect.width * rect.height)) ** 0.5)
     pix = pg.get_pixmap(matrix=pymupdf.Matrix(z, z), alpha=False)
     return pix.tobytes("jpeg", jpg_quality=90), "jpeg"
 
