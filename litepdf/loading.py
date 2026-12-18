@@ -7,14 +7,16 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import QApplication, QWidget
 
 W, H = 380, 132
-DIM = QColor(32, 33, 36, 150)       # lớp phủ tối mờ trên cửa sổ trong lúc chờ
+CARD_BG = QColor(255, 255, 255, 185)        # nền thẻ trắng trong suốt một phần
+CARD_BORDER = QColor(160, 166, 175, 150)
 
 
 class LoadingCard(QWidget):
     """Thẻ trắng bo góc: biểu tượng app, tiêu đề và một dòng mô tả việc đang làm.
 
-    parent=None: cửa sổ riêng giữa màn hình (lúc khởi động). Có parent: phủ kín cửa sổ đó một lớp tối mờ, thẻ nằm
-    giữa (lúc mở file); card=False thì chỉ phủ lớp mờ (thẻ đang hiện ở cửa sổ riêng).
+    parent=None: cửa sổ riêng giữa màn hình (lúc khởi động). Có parent: phủ kín cửa sổ đó một lớp trong suốt (chặn
+    bấm chuột), thẻ nằm giữa (lúc mở file); card=False thì chỉ có lớp chặn (thẻ đang hiện ở cửa sổ riêng).
+    Nền thẻ trong suốt một phần.
     Việc đang chạy chặn luồng giao diện, nên thẻ được vẽ ngay khi hiện (paint_now) thay vì chờ vòng sự kiện."""
 
     def __init__(self, title: str, text: str, parent: QWidget | None = None, card: bool = True):
@@ -62,8 +64,7 @@ class LoadingCard(QWidget):
     def paintEvent(self, _ev):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        if self.parentWidget() is not None:
-            p.fillRect(self.rect(), DIM)
+        if self.parentWidget() is not None:     # lớp phủ cả cửa sổ trong suốt (chỉ để chặn bấm chuột lúc chờ)
             if not self._card:
                 p.end()
                 return
@@ -71,8 +72,8 @@ class LoadingCard(QWidget):
         r = QRectF(0, 0, W, H).adjusted(1, 1, -1, -1)
         path = QPainterPath()
         path.addRoundedRect(r, 10, 10)
-        p.fillPath(path, QColor("#ffffff"))
-        p.setPen(QPen(QColor("#d0d4da"), 1))
+        p.fillPath(path, CARD_BG)               # nền thẻ trong suốt một phần: nhìn xuyên thấy phía sau
+        p.setPen(QPen(CARD_BORDER, 1))
         p.drawPath(path)
         x = 22
         if self._pix is not None and not self._pix.isNull():
