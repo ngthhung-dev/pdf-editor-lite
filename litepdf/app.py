@@ -1060,18 +1060,19 @@ class MainWindow(QMainWindow):
     def loading(self, text: str):
         """Hiện bảng "Đang mở…" giữa cửa sổ trong lúc làm việc lâu (đóng bằng loading_end hoặc done)."""
         ext = getattr(self, "_ext_card", None)          # bảng chờ lúc khởi động còn đang hiện: dùng luôn bảng đó
+        from .loading import LoadingCard
+        card = getattr(self, "_card", None)
+        if card is None:            # lớp tối mờ phủ cửa sổ (có thẻ ở giữa, trừ khi đang dùng bảng khởi động)
+            card = self._card = LoadingCard(APP_NAME, text, self, card=ext is None)
+            card.show_now()
+        elif ext is None:
+            card.set_text(text)
         if ext is not None:
             ext.set_text(text)
             if not ext.isVisible():
                 ext.show_now()
-            return
-        from .loading import LoadingCard
-        card = getattr(self, "_card", None)
-        if card is None:
-            card = self._card = LoadingCard(APP_NAME, text, self)
-            card.show_now()
-        else:
-            card.set_text(text)
+            ext.raise_()
+            ext.paint_now()
 
     def loading_end(self):
         ext = getattr(self, "_ext_card", None)
@@ -3646,10 +3647,9 @@ def start(app, files: list[str], lock, splash=None, background: bool = False) ->
     if not background:
         win.show()
     if splash is not None:
-        if files:           # còn mở file: giữ bảng chờ tới khi file mở xong (open_files bên dưới)
+        if files:           # còn mở file: giữ bảng chờ tới khi file mở xong (open_files bên dưới), cửa sổ phủ mờ
             win._ext_card = splash
-            splash.raise_()
-            splash.paint_now()
+            win.loading(splash._text)
         else:
             splash.finish(win)
             splash = None
@@ -3678,10 +3678,11 @@ def start(app, files: list[str], lock, splash=None, background: bool = False) ->
         try:
             for i, a in enumerate(files):
                 if splash is not None:
-                    splash.set_text(f"Đang mở {os.path.basename(a)}…"
-                                    + (f" ({i + 1}/{len(files)})" if len(files) > 1 else ""))
+                    win.loading(f"Đang mở {os.path.basename(a)}…"
+                                + (f" ({i + 1}/{len(files)})" if len(files) > 1 else ""))
                 win.open_path(a)
         finally:
+            win.loading_end()
             win._ext_card = None
             if splash is not None:
                 splash.finish(win)
