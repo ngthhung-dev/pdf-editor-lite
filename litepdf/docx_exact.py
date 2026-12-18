@@ -148,6 +148,117 @@ def _vml_textbox(oid: int, x: float, y: float, w: float, h: float, z: int, runs_
             f'</w:txbxContent></v:textbox><w10:wrap anchorx="page" anchory="page"/></v:shape></w:pict></w:r>')
 
 
+_OK_SEP = set(",.:;()-–/%'\"“”‘’!?&+")
+
+
+def _split_junk(spans: list, page=None) -> list:
+    """OCR đọc dính chữ in với nét viết tay ở giữa thành một từ ("ngày.Øtháng" = "ngày" + số viết tay + "tháng"):
+    tách tại ký tự lạ thành các mẩu riêng (khung chia theo số ký tự) để chữ in vẫn là chữ, phần lạ giữ trên hình."""
+    def odd(c: str) -> bool:      # ký tự không phải chữ / số Việt-Latin, dấu cách hay dấu câu thường gặp ("Ø", "®", "{")
+        if c.isspace() or c in _OK_SEP or c.isdigit():
+            return False
+        if c.isalpha():
+            base = unicodedata.normalize("NFD", c)[0].lower()
+            return not ("a" <= base <= "z" or base == "đ")
+        return True
+
+    out = []
+    for s in spans:
+        t = s["text"]
+        if not any(odd(c) for c in t):
+            out.append(s)
+            continue
+        # mẩu: chữ / số liền nhau; phần còn lại (ký tự lạ + dấu câu dính quanh nó) là một mẩu riêng
+        pieces, cur, kind = [], "", None
+        for c in t:
+            k = "w" if c.isalnum() and not odd(c) else "j"
+            if cur and k != kind:
+                pieces.append((cur, kind))
+                cur = ""
+            cur += c
+            kind = k
+        if cur:
+            pieces.append((cur, kind))
+        words = [p for p, k in pieces if k == "w" and sum(ch.isalpha() for ch in p) >= 2]
+        if not words:
+            out.append(s)
+            continue
+        x0, y0, x1, y1 = s["bbox"]
+        n = max(1, len(t))
+        cuts, pos = [x0], 0
+        for p, _k in pieces:
+            pos += len(p)
+            cuts.append(x0 + (x1 - x0) * pos / n)
+        if page is not None:      # dời chỗ cắt về khe trống gần nhất giữa hai mẩu (chia theo số ký tự chỉ là ước lượng)
+            for i in range(1, len(cuts) - 1):
+                lo = cuts[i] - 0.5 * (cuts[i] - cuts[i - 1])
+                hi = cuts[i] + 0.5 * (cuts[i + 1] - cuts[i])
+                g = _ink_gap(page, lo, hi, y0, y1, cuts[i])
+                if g is not None:
+                    cuts[i] = g
+        for i, (p, k) in enumerate(pieces):
+            a_, b_ = cuts[i], cuts[i + 1]
+            if not p.strip():
+                continue
+            q = dict(s)
+            q["text"] = p
+            q["bbox"] = (a_, y0, b_, y1)
+            q["origin"] = (a_, s["origin"][1])
+            out.append(q)
+    return out
+
+
+def _ink_gap(page, lo: float, hi: float, y0: float, y1: float, near: float):
+    """Cột trống (không có mực) trong khoảng [lo, hi] gần near nhất, theo điểm; None nếu không có."""
+    import numpy as np
+    _ink_rows(page, pymupdf.Rect(lo, y0, hi, y1))           # nạp ảnh trang vào bộ nhớ đệm
+    arr, k = _ROWS_CACHE[(id(page.parent), page.number)]
+    X0, X1 = max(0, int(lo * k)), min(arr.shape[1], int(hi * k) + 1)
+    Y0, Y1 = max(0, int(y0 * k)), min(arr.shape[0], int(y1 * k) + 1)
+    if X1 - X0 < 2 or Y1 - Y0 < 2:
+        return None
+    empty = ~(arr[Y0:Y1, X0:X1] < 160).any(axis=0)
+    idx = np.nonzero(empty)[0]
+    if len(idx) == 0:
+        return None
+    best = idx[np.argmin(np.abs((X0 + idx) / k - near))]
+    return (X0 + best + 0.5) / k
+
+
+def _fix_tall_words(spans: list) -> None:
+    """Tesseract đôi khi gộp hai dòng (bản scan hơi nghiêng): khung các từ cao gấp đôi, chồng lên dòng bên dưới / trên.
+    Thu khung từ đó lại về phía không có dòng chữ khác, đặt lại đường chân chữ và cỡ chữ cho đúng."""
+    words = [s for s in spans if s["text"].strip()]
+    if len(words) < 5:
+        return
+    hs = sorted(s["bbox"][3] - s["bbox"][1] for s in words)
+    med = hs[len(hs) // 2]
+    if med <= 0:
+        return
+    normal = [s for s in words if s["bbox"][3] - s["bbox"][1] <= 1.35 * med]
+    for s in words:
+        x0, y0, x1, y1 = s["bbox"]
+        h = y1 - y0
+        if h <= 1.5 * med:
+            continue
+        cy = (y0 + y1) / 2
+        top, bot = y0, y1
+        for q in normal:
+            qx0, qy0, qx1, qy1 = q["bbox"]
+            if min(x1, qx1) - max(x0, qx0) <= 1 or qy1 <= y0 or qy0 >= y1:
+                continue
+            if (qy0 + qy1) / 2 > cy:
+                bot = min(bot, qy0 + 0.15 * (qy1 - qy0))
+            else:
+                top = max(top, qy1 - 0.15 * (qy1 - qy0))
+        if bot - top < 0.6 * med or (top, bot) == (y0, y1):
+            continue
+        k = (bot - top) / h
+        s["bbox"] = (x0, top, x1, bot)
+        s["origin"] = (s["origin"][0], bot - 0.2 * (bot - top))
+        s["size"] = s["size"] * k
+
+
 def _lines(page, ocr: bool = False) -> list:
     """Các dòng chữ ngang nhìn thấy được: [(khung, [span...])].
     ocr: trang bản scan đã OCR, lấy cả lớp chữ ẩn (chữ nhìn thấy nằm trong ảnh)."""
@@ -161,6 +272,8 @@ def _lines(page, ocr: bool = False) -> list:
                 continue
             rows.append([s for s in ln.get("spans", []) if s["text"].strip() and (ocr or s.get("alpha", 255) > 0)])
     if ocr:
+        rows = [_split_junk(r, page) for r in rows]
+        _fix_tall_words([s for r in rows for s in r])
         # bản scan: chữ đã soát lỗi (ghi sau, nằm khối riêng) nhập lại vào dòng OCR cùng đường chân chữ ngay bên cạnh
         rows = [r for r in rows if r]
         for r in sorted(rows, key=len):
@@ -271,6 +384,141 @@ def _ink_reader(page, dpi: int = 150):
     return ink
 
 
+_DESC = set("gjpqyQ,;()[]{}")
+
+
+def hand_written(page, rows: list, ink=None) -> set:
+    """Nhận chữ viết tay, chữ ký trên bản scan đã OCR (mực xanh, đỏ, tím hay mực đen). rows: các dòng OCR [[span...]].
+    Trả về id các span viết tay. Một từ là viết tay khi:
+      - mực có màu (bút bi xanh, đỏ, tím); hoặc
+      - OCR đọc ra chữ không thành tiếng Việt VÀ từ đó không nằm đúng hàng chữ in (đứng riêng, cao / thấp bất thường,
+        chân chữ / đầu chữ lệch khỏi hàng chữ in bên cạnh) hoặc nét mực nhạt hơn hẳn chữ in; hoặc
+      - nằm trong dòng OCR mà phần lớn các từ là viết tay (dòng viết tay: "Tôi đã đọc và đồng ý").
+    Chữ in OCR đọc sai (mất dấu, nhầm chữ) nằm đúng hàng chữ in nên vẫn giữ là chữ.
+    "Chữ in" để so: từ đúng chính tả, cao gần bằng cỡ chữ thường của trang, trong dòng có ít nhất 3 từ như vậy."""
+    if ink is None:
+        ink = _ink_reader(page)
+    lines = []
+    for row in rows:
+        ws = []
+        for s in row:
+            t = s["text"].strip()
+            if not t:
+                continue
+            r = pymupdf.Rect(s["bbox"])
+            top, bot, core = _ink_rows(page, r)
+            if top is None:
+                continue
+            col = ink(r)[1]
+            ws.append({"s": s, "t": t, "x0": r.x0, "x1": r.x1, "top": top, "bot": bot, "col": col, "core": core,
+                       "punct": not any(c.isalnum() for c in t),
+                       "ok": col <= 30 and _vi_word_ok(t)})
+        if ws:
+            lines.append(ws)
+    words = [w for ws in lines for w in ws]
+    from collections import Counter
+    seen = Counter(p.strip(",.:;()\"'-").lower() for w in words for p in w["t"].split())
+    oks = sorted(w["bot"] - w["top"] for w in words if w["ok"] and sum(c.isalpha() for c in w["t"]) >= 2)
+    if len(oks) < 5:
+        return {id(w["s"]) for w in words if w["col"] > 45}
+    med = oks[len(oks) // 2] or 1.0
+    typed_rows = []
+    for ws in lines:
+        typed = [w for w in ws if w["ok"] and sum(c.isalpha() for c in w["t"]) >= 2
+                 and 0.6 <= (w["bot"] - w["top"]) / med <= 1.5]
+        typed_rows.append(typed)
+    cores = sorted(w["core"] for ty in typed_rows for w in ty)
+    # mực nhạt hơn hẳn chữ in của trang (bút bi đen / xanh đen thường nhạt hơn mực in laser)
+    light_at = max(cores[int(0.9 * (len(cores) - 1))] + 25, 75) if cores else 255
+
+    def light(w) -> bool:
+        return w["core"] > light_at and any(c.isalpha() for c in w["t"])
+    refs = []
+    for ty in typed_rows:
+        ty = [w for w in ty if not light(w)]
+        if len(ty) >= 3:
+            refs += ty
+    ref_ids = {id(w) for w in refs}
+    out = set()
+    for ws in lines:
+        hits = 0
+        # dòng từ 3 chữ trở lên, gần như mọi chữ là tiếng thật: chữ in (tiêu đề in nhạt màu), không xét độ nhạt
+        clean = [w for w in ws if not w["punct"]]
+        unreal = sum(not _real_word(w["t"], seen) for w in clean if any(c.isalpha() for c in w["t"]))
+        printed_row = len(clean) >= 3 and unreal <= max(1, 0.2 * len(clean))
+        for w in ws:
+            if w["col"] > 45:
+                out.add(id(w["s"]))
+                hits += 1
+                continue
+            if w["punct"] or id(w) in ref_ids:
+                continue
+            near = [q for q in refs if abs(q["bot"] - w["bot"]) < 0.8 * med and
+                    min(abs(q["x0"] - w["x1"]), abs(w["x0"] - q["x1"])) < 6 * med]
+            h = (w["bot"] - w["top"]) / med
+            if not near:
+                odd, alone = True, True
+            else:
+                alone = False
+                base = statistics.median(q["bot"] for q in near)
+                top = statistics.median(q["top"] for q in near)
+                bdev = (w["bot"] - base) / med
+                if any(c in _DESC for c in w["t"]):
+                    bdev = min(0.0, bdev)
+                odd = h > 1.9 or h < 0.3 or abs(bdev) > 0.45 or (top - w["top"]) / med > 0.9
+            if (not w["ok"] and (odd or light(w))) or (light(w) and not printed_row and not _real_word(w["t"], seen)) or \
+                    (alone and w["core"] > light_at and not printed_row):
+                out.add(id(w["s"]))
+                hits += 1
+        words_n = [w for w in ws if not w["punct"]]
+        lights = sum(light(w) for w in words_n)
+        gib_row = any(not w["ok"] for w in words_n)      # dòng toàn chữ đúng chính tả: chữ in (tiêu đề in nhạt)
+        if words_n and gib_row and (lights >= max(2, 0.6 * len(words_n)) or
+                        (hits >= max(1, 0.5 * len(words_n)) and not any(id(w) in ref_ids for w in ws))):
+            out.update(id(w["s"]) for w in words_n)       # dòng viết tay: cả dòng
+    return out
+
+
+def _real_word(t: str, seen=None) -> bool:
+    """Chữ chắc chắn là tiếng Việt thật: mọi tiếng đúng chính tả chặt VÀ là tiếng thông dụng hoặc gặp lại trong trang
+    ("NGHĨA", "Phúc", "đồng"); không phải "Ne", "mee", "Nye" (OCR đọc nét viết tay ra chữ ngẫu nhiên)."""
+    from . import ocrfix as F
+    parts = [p.strip(",.:;()\"'-") for p in t.split()]
+    parts = [p for p in parts if p]
+    if not parts or not all(p.isalpha() for p in parts):
+        return False
+    return all(F.word_ok_strict(p) and (p.lower() in F.COMMON or (seen is not None and seen[p.lower()] >= 2))
+               for p in parts)
+
+
+_ROWS_CACHE: dict = {}
+
+
+def _ink_rows(page, r):
+    import numpy as np
+    """Hàng điểm mực trên cùng / dưới cùng (điểm) trong khung r: khung mực thật của từ."""
+    key = (id(page.parent), page.number)
+    got = _ROWS_CACHE.get(key)
+    if got is None:
+        pix = page.get_pixmap(dpi=150, colorspace=pymupdf.csGRAY, alpha=False)
+        arr = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width]
+        if len(_ROWS_CACHE) > 4:
+            _ROWS_CACHE.clear()
+        got = _ROWS_CACHE[key] = (arr, 150 / 72)
+    arr, k = got
+    x0, y0 = max(0, int(r.x0 * k)), max(0, int(r.y0 * k))
+    x1, y1 = min(arr.shape[1], int(r.x1 * k) + 1), min(arr.shape[0], int(r.y1 * k) + 1)
+    if x1 - x0 < 1 or y1 - y0 < 1:
+        return None, None, 0.0
+    box = arr[y0:y1, x0:x1]
+    on = box < 160
+    idx = on.any(axis=1).nonzero()[0]
+    if len(idx) == 0:
+        return None, None, 0.0
+    core = float(np.percentile(box[on], 5))          # điểm đậm nhất của nét: mực in laser đặc, bút bi nhạt hơn
+    return (y0 + idx[0]) / k, (y0 + idx[-1] + 1) / k, core
+
+
 def _vi_word_ok(word: str) -> bool:
     """Từ có chữ cái tiếng Việt (có dấu) phải ghép được từ các tiếng hợp lệ; OCR đọc nhầm chữ viết tay hay ra "thrē".
     Một chữ cái đứng riêng (đơn vị tiền "40.000.000đ", "Đ") không xét."""
@@ -298,13 +546,11 @@ def _ocr_lines(page, lines: list) -> list:
             measured[id(s)] = ink(pymupdf.Rect(s["bbox"]))
         return measured[id(s)]
 
+    hand = hand_written(page, [spans for _r, spans in lines], ink)
+
     def handwritten(s) -> bool:
-        """Chữ ký, chữ viết tay, con dấu: mực màu, cỡ to bất thường, hoặc OCR đọc ra chữ không thành tiếng Việt."""
-        if ink_of(s)[1] > 45:
-            return True
-        if med_size and s["size"] > 2.0 * med_size:
-            return True
-        return not _vi_word_ok(s["text"])
+        """Chữ ký, chữ viết tay, con dấu (xem hand_written)."""
+        return id(s) in hand
 
     for _r, spans in lines:
         for s in spans:            # ký tự rác dính ở đầu / cuối từ ("{thang", "Bên|"): bỏ ký tự đó, giữ từ
