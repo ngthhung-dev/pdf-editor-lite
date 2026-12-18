@@ -69,6 +69,7 @@ SHORTCUTS = {
     "Đóng tab": "Ctrl+W", "Thoát": "Ctrl+Q",
     # Sửa
     "Hoàn tác": "Ctrl+Z", "Làm lại": "Ctrl+Y", "Sao chép chữ / hình ảnh đang chọn": "Ctrl+C",
+    "Chọn toàn bộ chữ": "Ctrl+A",
     "Lưu hình ảnh đang chọn thành file…": "Ctrl+Alt+S", "Xoá hình ảnh đang chọn khỏi trang": "Del",
     "Tìm…": "Ctrl+F", "Tìm tiếp": "F3", "Tìm ngược lại": "Shift+F3", "Xoá ghi chú/ảnh đang chọn": "Del",
     "Làm phẳng ghi chú (gắn chết vào trang)": "Ctrl+Shift+F",
@@ -1160,6 +1161,8 @@ class MainWindow(QMainWindow):
         self.a_redo = A("Làm lại", self.redo, "Ctrl+Y", "redo", menu=m)
         m.addSeparator()
         A("Sao chép chữ / hình ảnh đang chọn", lambda t: t.viewer.copy_selection(), "Ctrl+C", menu=m)
+        A("Chọn toàn bộ chữ", lambda t: t.viewer.select_all_text(), "Ctrl+A", menu=m,
+          tip="Chọn hết chữ của tài liệu (cả chữ đã nhận dạng OCR) để sao chép")
         A("Lưu hình ảnh đang chọn thành file…", lambda t: t.viewer.save_image(), menu=m)
         A("Xoá hình ảnh đang chọn khỏi trang", lambda t: t.viewer.delete_image(), menu=m)
         self.a_find = A("Tìm…", self.show_find, "Ctrl+F", "search", menu=m, guard=False,

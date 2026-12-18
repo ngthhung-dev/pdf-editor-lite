@@ -429,9 +429,10 @@ class Viewer(QGraphicsView):
         self.cur = None
         self.pan = None
         self.ink: list[QPointF] = []
-        self.sel_page = None
-        self.sel_rects: list[pymupdf.Rect] = []
+        self.sel_pages: dict[int, list] = {}   # chữ đang chọn: trang -> các khung tô (chọn được qua nhiều trang)
         self.sel_text = ""
+        self._drag_vpos = None                 # vị trí chuột (trong khung nhìn) khi đang quét chọn: kéo ra mép thì tự cuộn
+        self._drag_scroll = QTimer(self, interval=40, timeout=self._drag_scroll_tick)
         self.hits: list[tuple[int, pymupdf.Rect]] = []
         self.hit_pages: list[int] = []         # số trang của từng kết quả (song song với hits), để tra nhanh
         self.diff_marks: dict[int, list] = {}  # so sánh hai tài liệu: trang -> các khung chữ khác với bên kia
@@ -748,9 +749,10 @@ class Viewer(QGraphicsView):
                 for r in self.diff_focus[1]:
                     p.drawRect(self.to_scene(self.diff_focus[0], r).adjusted(-2 * px, -2 * px, 2 * px, 2 * px))
         # vùng chữ đang chọn
-        if self.sel_page is not None and self.sel_page < len(self.rects):
-            for r in self.sel_rects:
-                p.fillRect(self.to_scene(self.sel_page, r), QColor(40, 110, 255, 80))
+        for si, rs in self.sel_pages.items():
+            if si < len(self.rects):
+                for r in rs:
+                    p.fillRect(self.to_scene(si, r), QColor(40, 110, 255, 80))
         # hình ảnh đang chọn
         if self.sel_image and self.sel_image[0] < len(self.rects) and self.img_drag is None:
             si, sinfo = self.sel_image
@@ -1006,19 +1008,114 @@ class Viewer(QGraphicsView):
             self.cells[i] = tools.page_rules(self.model.doc[i])
         return self.cells[i]
 
-    def _update_selection(self):
-        i = self.press_page
+    # sel_page / sel_rects: trang đầu của vùng chọn và các khung tô trên trang đó (giữ cho các chỗ chỉ cần một trang)
+    @property
+    def sel_page(self):
+        return min(self.sel_pages) if self.sel_pages else None
+
+    @sel_page.setter
+    def sel_page(self, v):
+        if v is None:
+            self.sel_pages = {}
+
+    @property
+    def sel_rects(self) -> list:
+        return self.sel_pages[min(self.sel_pages)] if self.sel_pages else []
+
+    @sel_rects.setter
+    def sel_rects(self, v):
+        self.sel_pages = {self.press_page if self.press_page is not None else 0: list(v)} if v else {}
+
+    def _ordered(self, i: int) -> list:
         ws = self._words(i)
         if not ws:
-            self.sel_rects, self.sel_text = [], ""
-            return
+            return []
         cached = self._rorder.get(i)
         if cached is None or cached[0] is not ws:      # thứ tự mắt đọc của trang (tính một lần, đổi khi chữ trang đổi)
             cached = (ws, tools.reading_order(ws))
             self._rorder[i] = cached
-        rects, text = tools.select_words(cached[1], self._cells(i), self.to_page(i, self.press),
-                                         self.to_page(i, self.cur))
-        self.sel_page, self.sel_rects, self.sel_text = i, rects, text
+        return cached[1]
+
+    @staticmethod
+    def _page_ends(_i: int) -> tuple:
+        """Hai điểm xa ngoài trang: điểm đầu gần chữ đầu tiên (trên cùng, bên trái), điểm cuối gần chữ cuối cùng."""
+        return pymupdf.Point(-1e5, -1e5), pymupdf.Point(1e5, 1e5)
+
+    def _select_pages(self, parts: list) -> None:
+        """parts: [(trang, điểm đầu, điểm cuối)] theo thứ tự trang. Ghép khung tô và chữ của từng trang."""
+        sel, texts = {}, []
+        for i, pa, pb in parts:
+            if not self._words(i) and self._can_auto_ocr(i):
+                self.auto_ocr(i, quiet=len(parts) > 1)
+            ordered = self._ordered(i)
+            if not ordered:
+                continue
+            rects, text = tools.select_words(ordered, self._cells(i), pa, pb)
+            if rects:
+                sel[i] = rects
+            if text:
+                texts.append(text)
+        self.sel_pages, self.sel_text = sel, "\n".join(texts)
+
+    def _update_selection(self):
+        a = self.press_page
+        if a is None or self.press is None or self.cur is None:
+            return
+        b = self.page_at(self.cur)
+        pa = self.to_page(a, self.press)
+        if b is None or b == a:
+            self._select_pages([(a, pa, self.to_page(a, self.cur))])
+            return
+        pb = self.to_page(b, self.cur)
+        lo, hi = (a, b) if a < b else (b, a)
+        p_lo, p_hi = (pa, pb) if a < b else (pb, pa)
+        parts = [(lo, p_lo, self._page_ends(lo)[1])]
+        parts += [(k, *self._page_ends(k)) for k in range(lo + 1, hi)]
+        parts.append((hi, self._page_ends(hi)[0], p_hi))
+        self._select_pages(parts)
+
+    def select_all_text(self) -> bool:
+        """Ctrl+A: chọn toàn bộ chữ của tài liệu (các trang đã có lớp chữ, kể cả chữ đã nhận dạng OCR)."""
+        n = len(self.rects)
+        if not n:
+            return False
+        self.sel_image = None
+        self.sel_anchor = None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self._select_pages([(i, *self._page_ends(i)) for i in range(n)])
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.viewport().update()
+        self.selectionChanged.emit()
+        if self.sel_text:
+            self.message.emit(f"Đã chọn toàn bộ chữ ({len(self.sel_pages)} trang, {len(self.sel_text)} ký tự). "
+                              "Ctrl+C để sao chép.")
+            return True
+        self.message.emit("Tài liệu chưa có chữ chọn được (bản scan): chạy Chuyển đổi → Nhận dạng chữ (OCR) trước.")
+        return False
+
+    # ------------------------------------------------------------ tự cuộn khi quét chọn ra mép khung nhìn
+    def _drag_scroll_tick(self):
+        if self.press is None or self._drag_vpos is None or not (self.tool == "select" or self.tool in MARK_TOOLS):
+            self._drag_scroll.stop()
+            return
+        vp = self.viewport().rect()
+        y, x = self._drag_vpos.y(), self._drag_vpos.x()
+        dy = (y - vp.bottom()) if y > vp.bottom() - 4 else (y - vp.top()) if y < vp.top() + 4 else 0
+        dx = (x - vp.right()) if x > vp.right() - 4 else (x - vp.left()) if x < vp.left() + 4 else 0
+        if not dy and not dx:
+            return
+        step = lambda d: int(max(-60, min(60, d * 0.6 + (8 if d > 0 else -8))))
+        if dy:
+            sb = self.verticalScrollBar()
+            sb.setValue(sb.value() + step(dy))
+        if dx:
+            sb = self.horizontalScrollBar()
+            sb.setValue(sb.value() + step(dx))
+        self.cur = self.mapToScene(self._drag_vpos)
+        self._update_selection()
+        self.viewport().update()
 
     # ------------------------------------------------------------ chọn hình ảnh
     def _images(self, i: int) -> list:
@@ -1249,17 +1346,17 @@ class Viewer(QGraphicsView):
         return False
 
     def mark_selection(self, kind: str):
-        if not self.sel_rects or self.sel_page is None:
+        if not self.sel_pages:
             return
-        i, rects = self.sel_page, list(self.sel_rects)
         col = qcolor_to_rgb(self.colors["mark"] if kind == "highlight" else self.colors["draw"])
-        with self.model.edit(i):
-            page = self.model.doc[i]
-            fn = {"highlight": page.add_highlight_annot, "underline": page.add_underline_annot,
-                  "strike": page.add_strikeout_annot}[kind]
-            a = fn(quads=[r.quad for r in rects])
-            a.set_colors(stroke=col)
-            a.update()
+        for i, rects in sorted(self.sel_pages.items()):      # chọn qua nhiều trang: tô từng trang
+            with self.model.edit(i):
+                page = self.model.doc[i]
+                fn = {"highlight": page.add_highlight_annot, "underline": page.add_underline_annot,
+                      "strike": page.add_strikeout_annot}[kind]
+                a = fn(quads=[r.quad for r in rects])
+                a.set_colors(stroke=col)
+                a.update()
         self.clear_selection()
 
     # ------------------------------------------------------------ ghi chú
@@ -1481,10 +1578,14 @@ class Viewer(QGraphicsView):
                 self.drag_run["_at"] = (run["bbox"].tl + run["bbox"].br) / 2     # bấm vào chỗ trống của khung: sửa dòng đầu khung
                 self.drag_run["bbox"] = box
         elif self.tool == "select" or self.tool in MARK_TOOLS:
-            if self.tool == "select" and e.modifiers() & Qt.ShiftModifier and self.sel_text and self.sel_anchor \
-                    and self.sel_anchor[0] == i:
-                # Shift+bấm (như Word, trình duyệt): giữ chỗ bắt đầu của lần chọn trước, chọn tới chỗ vừa bấm
-                self.press = self._spt(i, self.sel_anchor[1])
+            if self.tool == "select" and e.modifiers() & Qt.ShiftModifier and self.sel_anchor \
+                    and self.sel_anchor[0] < len(self.rects):
+                # Shift+bấm (như Word, trình duyệt): giữ chỗ bắt đầu của lần chọn trước, chọn tới chỗ vừa bấm,
+                # kể cả ở trang khác; giữ chuột kéo tiếp thì điểm cuối chạy theo chuột
+                ai = self.sel_anchor[0]
+                self.press_page, self.press = ai, self._spt(ai, self.sel_anchor[1])
+                self.cur = sp
+                self.sel_image = None
                 self._update_selection()
                 self.viewport().update()
                 return
@@ -1566,6 +1667,9 @@ class Viewer(QGraphicsView):
         if self.tool == "ink":
             self.ink.append(self._clamp_to_page(self.press_page, sp))
         elif self.tool == "select" or self.tool in MARK_TOOLS:
+            self._drag_vpos = e.position().toPoint()     # kéo ra sát mép trên / dưới: tự cuộn sang trang kế
+            if not self._drag_scroll.isActive():
+                self._drag_scroll.start()
             i = self.press_page
             if i is not None and not self._words(i) and self._can_auto_ocr(i):
                 d = sp - self.press
@@ -1589,6 +1693,8 @@ class Viewer(QGraphicsView):
             self.ink = []
             self.pan = None
             self.annot_mode = None
+            self._drag_vpos = None
+            self._drag_scroll.stop()
             self.viewport().update()
 
     def _release(self, e, sp: QPointF):
@@ -1639,7 +1745,7 @@ class Viewer(QGraphicsView):
         a, b = self.to_page(i, self.press), self.to_page(i, sp)
         rect = pymupdf.Rect(a, b)
         rect.normalize()
-        small = rect.width < 4 and rect.height < 4
+        small = rect.width < 4 and rect.height < 4 and self.page_at(sp) == i
         tool = self.tool
         col = qcolor_to_rgb(self.colors["draw"])
         if tool == "select":
@@ -1651,9 +1757,11 @@ class Viewer(QGraphicsView):
                     return
             self.selectionChanged.emit()
             if self.sel_text:
-                self.message.emit(f"Đã chọn {len(self.sel_text)} ký tự. Ctrl+C để sao chép, chuột phải để tô sáng.")
+                many = f" trên {len(self.sel_pages)} trang" if len(self.sel_pages) > 1 else ""
+                self.message.emit(f"Đã chọn {len(self.sel_text)} ký tự{many}. Ctrl+C để sao chép, chuột phải để tô sáng; "
+                                  "Shift+bấm để chọn tới chỗ khác, Ctrl+A để chọn hết.")
         elif tool in MARK_TOOLS:
-            if self.sel_rects:
+            if self.sel_pages:
                 self.mark_selection(tool)
         elif tool == "ink":
             pts = [tuple(self.to_page(i, q)) for q in self.ink]
