@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import math
 import re
 import time
@@ -75,7 +76,7 @@ sang nhượng, cho thuê lại, phải thông báo, trả lại, trả tiền, 
 nếu có, trường hợp, mà gây thiệt hại, phải bồi thường, tương đương, bổ sung, phụ lục, dự toán, chi tiết, tính tại,
 cộng hòa xã hội chủ nghĩa việt nam, độc lập tự do hạnh phúc, đối tượng, giá thuê, thời hạn thuê, sẽ hoàn trả,
 miễn phí, tiền thuê nhà, trách nhiệm do vi phạm hợp đồng, cam kết của các bên, điều khoản cuối cùng,
-nghĩa vụ và quyền của bên, phương thức thanh toán, hàng tháng, tài sản gắn liền, các điều khoản, đối với,
+bằng hợp đồng này, nghĩa vụ và quyền của bên, phương thức thanh toán, hàng tháng, tài sản gắn liền, các điều khoản, đối với,
 giá thuê nhà và phương thức, diện tích đất thực địa, đất thực địa, cụ thể như sau, tiền thuê nhà, có các nghĩa vụ,
 có các quyền, sử dụng ổn định, trả mặt bằng, mặt bằng cho, tài sản, quyền sau đây, hết hạn hợp đồng, cần phải,
 bằng cách hòa giải, nếu hòa giải, không thành thì đưa ra, để được giải quyết, thực hiện đúng và đầy đủ tất cả,
@@ -480,7 +481,31 @@ def _neighbors(table: dict) -> tuple[dict, dict]:
     return nxt, prv
 
 
-def verify_line(lw: list[Word], reads: list[list], table: dict, nbr: tuple, uni: Counter, skip) -> list[Word]:
+def _word_reads(page, w: Word, lang: str) -> list[str]:
+    """Đọc lại riêng một từ trên ảnh màu gốc (không làm trắng đen: dấu nhỏ trên chữ in hoa như "Ủ" của "THỦY" không
+    bị mất), ở hai độ phân giải. Trả về phần chữ đọc được mỗi lần."""
+    r = w.rect
+    h = r.height
+    clip = (r + (-h, -0.6 * h, h, 0.4 * h)) & page.rect
+    out = []
+    lang1 = "vie" if "vie" in lang.split("+") else lang
+    for dpi in (300, 500):
+        try:
+            pix = page.get_pixmap(dpi=dpi, clip=clip, colorspace=pymupdf.csRGB, alpha=False)
+            got = _read_pix(pix, lang1)
+        except Exception:
+            continue
+        k = pix.width / max(1e-6, clip.width)
+        a, b = (r.x0 - clip.x0) * k, (r.x1 - clip.x0) * k
+        # từ đọc được chồng lên khung của từ nhiều nhất (bỏ mẩu rác của từ bên cạnh)
+        best = max(got, key=lambda g: min(g[1], b) - max(g[0], a), default=None)
+        if best is not None and min(best[1], b) - max(best[0], a) > 0.5 * (b - a):
+            out.append(_split_core(best[2])[1])
+    return out
+
+
+def verify_line(lw: list[Word], reads: list[list], table: dict, nbr: tuple, uni: Counter, skip,
+                page=None, lang: str = "vie") -> list[Word]:
     """Soát mọi từ của dòng (kể cả từ trông đúng chính tả) bằng lần đọc lại cả trang và ngữ cảnh.
     Mỗi cách viết được chấm điểm: số lần OCR đọc ra nó (lần đầu + các lần đọc lại) và độ quen của cặp tiếng với từ
     đứng trước / sau. Cách khác thắng rõ thì tự sửa ("đọc lại"); chưa rõ thì đưa vào danh sách soát kèm gợi ý."""
@@ -533,10 +558,13 @@ def verify_line(lw: list[Word], reads: list[list], table: dict, nbr: tuple, uni:
         if not core or not core.isalpha() or toks[i][2] != 1 or not syllable_ok(cur):
             continue
         opts: dict[str, float] = {cur: 1.0}            # lần OCR đầu
+        caps = core.isascii() and core[:1].isupper() and len(core) >= 2
         for rd in reads:
             parts = [s for r, s in rd if (r & w.rect).get_area() > 0.5 * max(1e-6, min(r.get_area(), w.rect.get_area()))]
             c2 = _split_core(" ".join(parts))[1].lower() if parts else ""
             if c2 and c2.isalpha() and syllable_ok(c2) and (fold(c2) == fold(cur) or _edit1(fold(c2), fold(cur))):
+                if caps and c2 == cur:
+                    continue        # ảnh trắng đen làm mất dấu nhỏ trên chữ hoa: đọc lại ra không dấu không chứng minh gì
                 opts[c2] = opts.get(c2, 0.0) + 1.0
         # tiếng hay đi với từ bên cạnh, mặt chữ gần giống ("bản dé số" → "bản đồ số")
         _c, a, b = ctx(i, cur)
@@ -548,11 +576,23 @@ def verify_line(lw: list[Word], reads: list[list], table: dict, nbr: tuple, uni:
                              (a is None and pair_n(v, b) >= 6 and not pair_n(cur, b)) or
                              (b is None and pair_n(a, v) >= 6 and not pair_n(a, cur))):
                     opts[v] = 0.0
+        # còn phân vân (các lần đọc khác nhau / chữ bên cạnh gợi ý chữ khác), hoặc chữ hoa không dấu ("THUY"):
+        # đọc lại riêng từ đó trên ảnh màu gốc, hai độ phân giải; hai lần cùng ra một chữ thì rất đáng tin
+        wr = []
+        if page is not None and (len(opts) > 1 or caps):
+            wr = [c2.lower() for c2 in _word_reads(page, w, lang)]
+            for c2 in set(wr):
+                if c2 and c2.isalpha() and syllable_ok(c2) and (fold(c2) == fold(cur) or _edit1(fold(c2), fold(cur))):
+                    if caps and c2 == cur:
+                        continue
+                    opts[c2] = opts.get(c2, 0.0) + (2.5 if wr.count(c2) >= 2 else 1.0)
         if len(opts) == 1:
             continue
         score = {}
         for v, n in opts.items():
-            c, _a2, _b2 = ctx(i, v)
+            c, a2, b2 = ctx(i, v)
+            if v == cur:        # cặp tiếng của chính chữ này trong tài liệu không làm chứng cho chính nó
+                c = math.log1p(max(0, pair_n(a2, v) - 1)) + math.log1p(max(0, pair_n(v, b2) - 1))
             score[v] = n + 0.9 * c + 0.3 * min(2.0, math.log1p(uni.get(v, 0))) + (0.3 if v in COMMON else 0.0)
         ranked = sorted(score, key=lambda v: -score[v])
         best = ranked[0]
@@ -568,7 +608,9 @@ def verify_line(lw: list[Word], reads: list[list], table: dict, nbr: tuple, uni:
         margin = score[best] - score.get(cur, 0.0)
         same = [v for v in uni if fold(v) == fold(cur) and v not in (cur, best) and uni[v] >= 2]
         name = core[:1].isupper() and i > 0 and not lw[i - 1].text.rstrip().endswith((".", ":"))
-        if not (name and same) and margin >= 1.2 and opts[best] + (1 if pair_n(*ctx(i, best)[1:2], best) else 0) >= 1 and word_ok_text(best):
+        # hai lần đọc riêng trên ảnh màu cùng ra chữ đó: cần hơn ít hơn
+        need = 0.8 if wr.count(best) >= 2 else 1.2
+        if not (name and same) and margin >= need and opts[best] + (1 if pair_n(*ctx(i, best)[1:2], best) else 0) >= 1 and word_ok_text(best):
             w.fix, w.auto = pre + match_case(core, best) + post, "đọc lại"
         else:
             w.why = "OCR đọc lại ra chữ khác"
@@ -624,7 +666,7 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
                 if vi_line:
                     found += context_fixes(lw, pairs, by_hand)
                     if reads:
-                        found += [w for w in verify_line(lw, reads, pairs, nbr, uni, by_hand) if w not in found]
+                        found += [w for w in verify_line(lw, reads, pairs, nbr, uni, by_hand, doc[p], lang) if w not in found]
                 continue
             votes = reread_line(doc[p], lw, sus, lang) if reread else {}
             for w in sus:
@@ -666,7 +708,7 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
             if vi_line:                       # sau khi sửa các từ nghi sai: phục hồi dấu theo ngữ cảnh cả dòng
                 found += [w for w in context_fixes(lw, pairs, by_hand) if w not in sus]
                 if reads:
-                    found += [w for w in verify_line(lw, reads, pairs, nbr, uni, by_hand) if w not in found]
+                    found += [w for w in verify_line(lw, reads, pairs, nbr, uni, by_hand, doc[p], lang) if w not in found]
                 found += [w for w in context_fixes(lw, pairs, by_hand) if w not in found]
         if progress:
             progress(n + 1, len(pages))

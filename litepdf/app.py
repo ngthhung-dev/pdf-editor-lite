@@ -2557,15 +2557,18 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- chuyển đổi
     def to_word(self, t):
         o = form_dialog(self, "PDF → Word", [
-            ("mode", "Cách chuyển", "choice", "exact", [          # mặc định khuyến nghị: giữ đúng bố cục, 300 DPI
-                ("exact", "Giữ đúng 100% bố cục (tờ rơi, hồ sơ, giấy tờ): chữ sửa được, hình và nền thành ảnh nền"),
+            ("mode", "Cách chuyển", "choice", "text", [           # mặc định khuyến nghị: chữ thường như Word soạn tay
+                ("text", "Chữ thường như file Word soạn tay (hợp đồng, công văn, bản scan đã OCR): gõ thêm chữ tự "
+                         "xuống dòng; chữ viết tay, chữ ký, con dấu giữ thành hình"),
+                ("exact", "Giữ đúng 100% bố cục (tờ rơi, hồ sơ, giấy tờ): mỗi dòng là một khung chữ đặt cố định, "
+                          "hình và nền thành ảnh nền"),
                 ("flow", "Văn bản liền mạch (sách, báo cáo dài): dễ sửa và thêm bớt chữ, bố cục có thể lệch")]),
-            ("dpi", "Độ nét ảnh nền (DPI, chỉ dùng khi giữ đúng bố cục)", "int", 300, (100, 1200))],
+            ("dpi", "Độ nét hình / ảnh nền (DPI)", "int", 300, (100, 1200))],
             ok_text="Chọn nơi lưu…")
         if o is None:
             return
         from . import docx_exact
-        if o["mode"] == "exact" and o["dpi"] > docx_exact.HEAVY_DPI:
+        if o["mode"] in ("exact", "text") and o["dpi"] > docx_exact.HEAVY_DPI:
             n = t.model.page_count
             r = t.model.doc[0].rect
             mp = (o["dpi"] / 72) ** 2 * r.width * r.height / 1e6
@@ -2578,6 +2581,19 @@ class MainWindow(QMainWindow):
         self.cfg["word_mode"] = o["mode"]
         out = self._out_path(t, "", ".docx", "Word (*.docx)")
         if not out:
+            return
+        if o["mode"] == "text":
+            from . import docx_text
+            prog, cb = self.progress("Đang chuyển sang Word (chữ thường)…")
+            try:
+                docx_text.convert(t.model.doc, out, o["dpi"], cb)
+                self._stamp(out)
+            finally:
+                prog.close()
+            self.msg(f"Đã xuất: {out}")
+            self.info(f"Đã chuyển sang Word:\n{out}\n\nChữ nằm trong các đoạn văn bình thường, gõ thêm hay xoá bớt thì "
+                      "tự xuống dòng như file Word soạn tay. Chữ viết tay, chữ ký, con dấu, nét bút giữ thành hình nhỏ "
+                      "gắn theo dòng chữ. Bố cục gần giống bản gốc; cần giống tuyệt đối thì chọn “Giữ đúng 100% bố cục”.")
             return
         if o["mode"] == "exact":
             from . import docx_exact
