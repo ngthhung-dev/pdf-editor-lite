@@ -328,11 +328,18 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
         if cancel and cancel():
             break
         ws = per_page[p]
-        try:                      # đo màu mực: chữ viết tay, chữ ký (mực xanh, đỏ, tím) không cần nhận dạng / soát lỗi
-            from .docx_exact import _ink_reader
-            ink = _ink_reader(doc[p])
+        try:                      # chữ viết tay, chữ ký (mực màu hay mực đen) không cần nhận dạng / soát lỗi
+            from .docx_exact import _lines, hand_written
+            rows = [ss for _r, ss in _lines(doc[p], True)]
+            sp = [s for ss in rows for s in ss]
+            hw = hand_written(doc[p], rows)
+            hand_rects = [pymupdf.Rect(s["bbox"]) for s in sp if id(s) in hw]
         except Exception:
-            ink = None
+            hand_rects = []
+
+        def by_hand(w) -> bool:
+            return any((w.rect & q).get_area() > 0.5 * max(1e-6, min(w.rect.get_area(), q.get_area()))
+                       for q in hand_rects)
         lines: dict[tuple, list[Word]] = {}
         for w in ws:
             lines.setdefault(w.line, []).append(w)
@@ -341,7 +348,7 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
             text = " ".join(w.text for w in lw)
             vi_line = vi_doc or any(ord(c) > 127 for c in text)      # tài liệu tiếng Anh: chỉ soát dòng có chữ Việt
             sus = [w for w in lw if (vi_line or any(c in _JUNK for c in w.text)) and suspicious(w.text)
-                   and not (ink is not None and ink(w.rect)[1] > 30)]
+                   and not by_hand(w)]
             if not sus:
                 continue
             votes = reread_line(doc[p], lw, sus, lang) if reread else {}
