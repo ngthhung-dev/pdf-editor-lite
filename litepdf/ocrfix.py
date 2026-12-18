@@ -378,12 +378,13 @@ def context_fixes(lw: list[Word], table: dict, skip) -> list[Word]:
     first, last, edit = [], [], []
     for w in lw:
         _a, core, _b = _split_core(w.fix if w.fix is not None else w.text)
-        parts = [p.lower() for p in tools.vi_fix_spaces(core).split()] if core else []
+        parts = [p.lower() for p in re.findall(r"[^\W\d_]+|\d+", tools.vi_fix_spaces(core))] if core else []
         parts = [p if p.isalpha() else None for p in parts] or [None]
         first.append(parts[0])
         last.append(parts[-1])
         # chỉ sửa từ một tiếng, chưa sửa, không phải chữ viết tay; từ đã sửa vẫn làm ngữ cảnh cho từ bên cạnh
-        edit.append(len(parts) == 1 and parts[0] is not None and w.fix is None and not skip(w))
+        edit.append(len(parts) == 1 and parts[0] is not None and (w.fix is None or w.auto == "bỏ ký tự rác")
+                    and not skip(w))
     best: dict[int, tuple] = {}            # vị trí → (điểm, chữ mới, chắc)
     for i in range(len(lw) - 1):
         a, b = last[i], first[i + 1]
@@ -419,11 +420,158 @@ def context_fixes(lw: list[Word], table: dict, skip) -> list[Word]:
     out = []
     for j, (_n, new, sure) in sorted(best.items()):
         w = lw[j]
-        pre, core, post = _split_core(w.text)
+        pre, core, post = _split_core(w.fix if w.auto == "bỏ ký tự rác" else w.text)
+        if w.auto == "bỏ ký tự rác":
+            pre = ""
         fixed = pre + match_case(core, new) + post
         w.cands = [match_case(core, new)] + [c for c in w.cands if c.lower() != new]
         if sure:
             w.fix, w.auto = fixed, "ngữ cảnh"
+        elif w.auto == "bỏ ký tự rác":
+            w.cands = [match_case(core, new)] + [c for c in w.cands if c.lower() != new]
+        if w not in out:
+            out.append(w)
+    return out
+
+
+def _page_reads(page, lang: str, dpi: int = 400) -> list[list]:
+    """Đọc lại cả trang bằng Tesseract trên hai ảnh làm nét khác nhau (kéo giãn độ tương phản / trắng đen Otsu):
+    [[(khung theo điểm của trang, chữ)...] cho mỗi ảnh]."""
+    import numpy as np
+    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+    a = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width * 3]
+    a = a.reshape(pix.height, pix.width, 3).min(axis=2).astype(np.float32)
+    lo, hi = np.percentile(a, 2), np.percentile(a, 98)
+    g = np.clip((a - lo) * 255.0 / max(1.0, hi - lo), 0, 255)
+    hist = np.bincount(g.astype(np.uint8).ravel(), minlength=256).astype(np.float64)
+    tot = hist.sum()
+    cum, mean = np.cumsum(hist), np.cumsum(hist * np.arange(256))
+    w0 = cum / tot
+    m0 = mean / np.maximum(cum, 1)
+    m1 = (mean[-1] - mean) / np.maximum(tot - cum, 1)
+    th = int(np.argmax(w0 * (1 - w0) * (m0 - m1) ** 2))
+    out = []
+    for img in (g, np.where(g > th, 255, 0)):
+        img = img.astype(np.uint8)
+        rgb = np.repeat(img[:, :, None], 3, axis=2)
+        p2 = pymupdf.Pixmap(pymupdf.csRGB, rgb.shape[1], rgb.shape[0], rgb.tobytes(), 0)
+        try:
+            one = pymupdf.open("pdf", p2.pdfocr_tobytes(language=lang, tessdata=tools.find_tessdata()))
+        except Exception:
+            continue
+        try:
+            k = page.rect.width / max(1.0, one[0].rect.width)
+            out.append([(pymupdf.Rect(x0 * k, y0 * k, x1 * k, y1 * k), nfc(s))
+                        for x0, y0, x1, y1, s, *_ in one[0].get_text("words")])
+        finally:
+            one.close()
+    return out
+
+
+def _neighbors(table: dict) -> tuple[dict, dict]:
+    """Từ bảng cặp tiếng: {tiếng: Counter(tiếng đứng sau)} và {tiếng: Counter(tiếng đứng trước)}."""
+    nxt: dict[str, Counter] = {}
+    prv: dict[str, Counter] = {}
+    for cnt in table.values():
+        for pair, n in cnt.items():
+            x, y = pair.split(" ", 1)
+            nxt.setdefault(x, Counter())[y] += n
+            prv.setdefault(y, Counter())[x] += n
+    return nxt, prv
+
+
+def verify_line(lw: list[Word], reads: list[list], table: dict, nbr: tuple, uni: Counter, skip) -> list[Word]:
+    """Soát mọi từ của dòng (kể cả từ trông đúng chính tả) bằng lần đọc lại cả trang và ngữ cảnh.
+    Mỗi cách viết được chấm điểm: số lần OCR đọc ra nó (lần đầu + các lần đọc lại) và độ quen của cặp tiếng với từ
+    đứng trước / sau. Cách khác thắng rõ thì tự sửa ("đọc lại"); chưa rõ thì đưa vào danh sách soát kèm gợi ý."""
+    nxt, prv = nbr
+    toks = []
+    for w in lw:
+        _a, core, _b = _split_core(w.fix if w.fix is not None else w.text)
+        parts = [q.lower() for q in re.findall(r"[^\W\d_]+|\d+", tools.vi_fix_spaces(core))] if core else []
+        toks.append((parts[0] if parts and parts[0].isalpha() else None,
+                     parts[-1] if parts and parts[-1].isalpha() else None, len(parts)))
+
+    def pair_n(x, y):
+        if not x or not y:
+            return 0
+        return table.get(fold(x) + " " + fold(y), Counter()).get(x + " " + y, 0)
+
+    def ctx(i, v):
+        a = toks[i - 1][1] if i else None
+        b = toks[i + 1][0] if i + 1 < len(toks) else None
+        return math.log1p(pair_n(a, v)) + math.log1p(pair_n(v, b)), a, b
+    out = []
+
+    def loose(x, y):
+        """Số lần cặp tiếng (x, y) gặp, y chỉ cần cùng mặt chữ không dấu (từ bên cạnh có thể cũng đang sai dấu)."""
+        if not x or not y:
+            return 0
+        return sum(n for pr, n in table.get(fold(x) + " " + fold(y), Counter()).items() if pr.split(" ", 1)[0] == x)
+
+    def loose_r(x, y):
+        if not x or not y:
+            return 0
+        return sum(n for pr, n in table.get(fold(x) + " " + fold(y), Counter()).items() if pr.split(" ", 1)[1] == y)
+    # từ không thành tiếng Việt đã có gợi ý ("thita" → thửa / thưa): chọn gợi ý theo từ bên cạnh ("thửa đất")
+    for i, w in enumerate(lw):
+        if w.fix is not None or not w.cands or skip(w):
+            continue
+        a = toks[i - 1][1] if i else None
+        b = toks[i + 1][0] if i + 1 < len(toks) else None
+        sc = sorted(((math.log1p(loose_r(a, c.lower())) + math.log1p(loose(c.lower(), b)), c) for c in w.cands
+                     if c.isalpha() and syllable_ok(c.lower())), reverse=True)
+        if sc and sc[0][0] >= math.log1p(5) and (len(sc) == 1 or sc[0][0] - sc[1][0] >= 1.0):
+            pre, core, post = _split_core(w.text)
+            w.fix, w.auto = pre + match_case(core, sc[0][1]) + post, "ngữ cảnh"
+            toks[i] = (sc[0][1].lower(), sc[0][1].lower(), 1)
+    for i, w in enumerate(lw):
+        if w.fix is not None or skip(w):
+            continue
+        pre, core, post = _split_core(w.text)
+        cur = core.lower()
+        if not core or not core.isalpha() or toks[i][2] != 1 or not syllable_ok(cur):
+            continue
+        opts: dict[str, float] = {cur: 1.0}            # lần OCR đầu
+        for rd in reads:
+            parts = [s for r, s in rd if (r & w.rect).get_area() > 0.5 * max(1e-6, min(r.get_area(), w.rect.get_area()))]
+            c2 = _split_core(" ".join(parts))[1].lower() if parts else ""
+            if c2 and c2.isalpha() and syllable_ok(c2) and (fold(c2) == fold(cur) or _edit1(fold(c2), fold(cur))):
+                opts[c2] = opts.get(c2, 0.0) + 1.0
+        # tiếng hay đi với từ bên cạnh, mặt chữ gần giống ("bản dé số" → "bản đồ số")
+        _c, a, b = ctx(i, cur)
+        if len(cur) >= 2:
+            for v, n in ((nxt.get(a) or Counter()) + (prv.get(b) or Counter())).items():
+                if v not in opts and v != cur and (fold(v) == fold(cur) or (len(fold(cur)) >= 2 and _edit1(fold(v), fold(cur)))) \
+                        and ((pair_n(a, v) >= 3 and pair_n(v, b) >= 3) or
+                             # đầu / cuối dòng, cạnh dấu câu hay con số ("roàn bộ", "địa chi 172A"): một bên thật quen
+                             (a is None and pair_n(v, b) >= 6 and not pair_n(cur, b)) or
+                             (b is None and pair_n(a, v) >= 6 and not pair_n(a, cur))):
+                    opts[v] = 0.0
+        if len(opts) == 1:
+            continue
+        score = {}
+        for v, n in opts.items():
+            c, _a2, _b2 = ctx(i, v)
+            score[v] = n + 0.9 * c + 0.3 * min(2.0, math.log1p(uni.get(v, 0))) + (0.3 if v in COMMON else 0.0)
+        ranked = sorted(score, key=lambda v: -score[v])
+        best = ranked[0]
+        if best == cur:
+            # cách viết hiện tại vẫn thắng: chỉ đưa vào danh sách soát khi cách khác gần bằng (chưa chắc)
+            if score[ranked[1]] < score[cur] - 0.6:
+                continue
+            w.cands = [match_case(core, v) for v in ranked[1:4]]
+            w.why = "OCR đọc lại ra chữ khác"
+            out.append(w)
+            continue
+        w.cands = [match_case(core, v) for v in ranked[:4] if v != cur] + [core]
+        margin = score[best] - score.get(cur, 0.0)
+        same = [v for v in uni if fold(v) == fold(cur) and v not in (cur, best) and uni[v] >= 2]
+        name = core[:1].isupper() and i > 0 and not lw[i - 1].text.rstrip().endswith((".", ":"))
+        if not (name and same) and margin >= 1.2 and opts[best] + (1 if pair_n(*ctx(i, best)[1:2], best) else 0) >= 1 and word_ok_text(best):
+            w.fix, w.auto = pre + match_case(core, best) + post, "đọc lại"
+        else:
+            w.why = "OCR đọc lại ra chữ khác"
         out.append(w)
     return out
 
@@ -439,6 +587,7 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
         allw += ws
     uni, bi = build_vocab(allw)
     pairs = pair_table(allw)
+    nbr = _neighbors(pairs)
     memory = {nfc(k).lower(): nfc(v) for k, v in (memory or {}).items()}
     # tài liệu tiếng Việt (nhiều chữ có dấu): soát cả dòng không dấu (tiêu đề in hoa "DIEU 3: GIA THUE...")
     vi_doc = sum(any(ord(c) > 127 for c in w.text) for w in allw) > 0.15 * max(1, len(allw))
@@ -457,8 +606,11 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
             hand_rects = []
 
         def by_hand(w) -> bool:
-            return any((w.rect & q).get_area() > 0.5 * max(1e-6, min(w.rect.get_area(), q.get_area()))
-                       for q in hand_rects)
+            return sum((w.rect & q).get_area() for q in hand_rects) > 0.5 * max(1e-6, w.rect.get_area())
+        try:
+            reads = _page_reads(doc[p], lang) if reread else []
+        except Exception:
+            reads = []
         lines: dict[tuple, list[Word]] = {}
         for w in ws:
             lines.setdefault(w.line, []).append(w)
@@ -471,6 +623,8 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
             if not sus:
                 if vi_line:
                     found += context_fixes(lw, pairs, by_hand)
+                    if reads:
+                        found += [w for w in verify_line(lw, reads, pairs, nbr, uni, by_hand) if w not in found]
                 continue
             votes = reread_line(doc[p], lw, sus, lang) if reread else {}
             for w in sus:
@@ -492,9 +646,12 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
                          # Nguyễn?): để người dùng chọn
                          max((uni.get(c, 0) for c in fold_same if c != best.lower()), default=0) < 2 and
                          # nhiều chữ cùng mặt không dấu (Nguyên / Nguyễn): mọi lần đọc lại phải ra cùng một chữ
-                         (len(fold_same) <= 1 or nvote(votes.get(id(w), Counter()), best) >= 3)) or \
+                         (len(fold_same) <= 1 or (nvote(votes.get(id(w), Counter()), best) >= 3 and
+                                                  not core[:1].isupper()))) or \
                         (pts >= 5 and pts - second >= 2) or \
                         (core.isalpha() and core.isascii() and len(fold_same) == 1 and best.lower() == fold_same[0])
+                    if core[:1].isupper() and len(fold_same) > 1 and "nhớ" not in src:
+                        sure = False          # tên riêng có nhiều cách viết (NGUYEN: Nguyên / Nguyễn): để người dùng chọn
                     if sure and word_ok_text(best):
                         w.fix = pre + best + post
                         w.auto = ("đã nhớ" if "nhớ" in src else "tách từ" if "tách từ" in src
@@ -508,6 +665,9 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
                 found.append(w)
             if vi_line:                       # sau khi sửa các từ nghi sai: phục hồi dấu theo ngữ cảnh cả dòng
                 found += [w for w in context_fixes(lw, pairs, by_hand) if w not in sus]
+                if reads:
+                    found += [w for w in verify_line(lw, reads, pairs, nbr, uni, by_hand) if w not in found]
+                found += [w for w in context_fixes(lw, pairs, by_hand) if w not in found]
         if progress:
             progress(n + 1, len(pages))
     return found
@@ -577,7 +737,15 @@ def apply_fixes(doc, words: list[Word]) -> int:
         # việc ghi: (khung, chữ mới, (chân chữ, cỡ), có tính là đã sửa)
         jobs = []
         for w in ws:
-            r = rects.get(id(w), w.rect)
+            r = pymupdf.Rect(rects.get(id(w), w.rect))
+            # ký tự rác bỏ đi ở đầu / cuối từ ("{thang" → "tháng": "{" là nét của số viết tay bên cạnh): thu khung lại,
+            # không xoá / che phần mực đó
+            jl = len(w.text) - len(w.text.lstrip("".join(_JUNK)))
+            jr = len(w.text) - len(w.text.rstrip("".join(_JUNK)))
+            fx = w.fix or ""
+            if w.text and (jl or jr) and not fx.startswith(w.text[:jl] or "\0") and len(w.text) > jl + jr:
+                cw = r.width / len(w.text)
+                r = pymupdf.Rect(r.x0 + cw * jl, r.y0, r.x1 - cw * (jr if not fx.endswith(w.text[-jr:] if jr else "\0") else 0), r.y1)
             jobs.append((r, " ".join(w.fix.split()),
                          base.get(id(w), (r.y1 - 0.22 * r.height, max(3.0, r.height * 0.78))), True))
 

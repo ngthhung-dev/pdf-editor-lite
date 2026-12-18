@@ -276,34 +276,44 @@ def _lines(page, ocr: bool = False) -> list:
         _fix_tall_words([s for r in rows for s in r])
         # bản scan: chữ đã soát lỗi (ghi sau, nằm khối riêng) nhập lại vào dòng OCR cùng đường chân chữ ngay bên cạnh
         rows = [r for r in rows if r]
-        for r in sorted(rows, key=len):
-            if not r:
-                continue
-            rb = pymupdf.Rect(r[0]["bbox"])
-            for sp in r[1:]:
-                rb |= pymupdf.Rect(sp["bbox"])
-            sz = max(sp["size"] for sp in r)
-            best, gap = None, None
-            for q in rows:
-                if q is r or not q or len(q) < len(r):
+        # lặp tới khi không gộp thêm được: mẩu đã gộp với nhau ("hữu" + "tại"…) còn gộp tiếp vào dòng dài bên cạnh
+        for _round in range(6):
+            changed = False
+            for r in sorted(rows, key=len):
+                if not r:
                     continue
-                if abs(q[0]["origin"][1] - r[0]["origin"][1]) > 0.25 * max(sz, q[0]["size"]):
-                    continue
-                if any(min(rb.x1, s2["bbox"][2]) - max(rb.x0, s2["bbox"][0]) > 1 for s2 in q):
-                    continue
-                g = min(min(abs(rb.x0 - s2["bbox"][2]), abs(s2["bbox"][0] - rb.x1)) for s2 in q)
-                if g <= 2 * sz and (gap is None or g < gap):
-                    best, gap = q, g
-            if best is not None:
-                best.extend(r)
-                best.sort(key=lambda s2: s2["bbox"][0])
-                r.clear()
+                rb = pymupdf.Rect(r[0]["bbox"])
+                for sp in r[1:]:
+                    rb |= pymupdf.Rect(sp["bbox"])
+                sz = max(sp["size"] for sp in r)
+                best, gap = None, None
+                for q in rows:
+                    if q is r or not q or len(q) < len(r):
+                        continue
+                    if abs(q[0]["origin"][1] - r[0]["origin"][1]) > 0.25 * max(sz, q[0]["size"]):
+                        continue
+                    if any(min(rb.x1, s2["bbox"][2]) - max(rb.x0, s2["bbox"][0]) > 1 for s2 in q):
+                        continue
+                    g = min(min(abs(rb.x0 - s2["bbox"][2]), abs(s2["bbox"][0] - rb.x1)) for s2 in q)
+                    if g <= 2 * sz and (gap is None or g < gap):
+                        best, gap = q, g
+                if best is not None:
+                    best.extend(r)
+                    best.sort(key=lambda s2: s2["bbox"][0])
+                    r.clear()
+                    changed = True
+            rows = [r for r in rows if r]
+            if not changed:
+                break
         rows = [r for r in rows if r]
     for spans in rows:
         # khoảng trống lớn giữa hai mẩu chữ (cột, ô của bảng): tách thành khung riêng để mỗi phần đứng đúng chỗ
         groups: list[list] = []
+        # cỡ chữ của dòng (dấu phẩy, dấu chấm OCR báo cỡ rất nhỏ: không lấy cỡ của riêng mẩu đó)
+        row_sz = statistics.median(sp["size"] for sp in spans) if spans else 10.0
+        lim = (1.5 if ocr else 1.2) * row_sz
         for sp in spans:
-            if groups and pymupdf.Rect(sp["bbox"]).x0 - pymupdf.Rect(groups[-1][-1]["bbox"]).x1 <= 1.2 * sp["size"]:
+            if groups and pymupdf.Rect(sp["bbox"]).x0 - pymupdf.Rect(groups[-1][-1]["bbox"]).x1 <= max(lim, 1.2 * sp["size"]):
                 groups[-1].append(sp)
             else:
                 groups.append([sp])
@@ -741,6 +751,9 @@ def _ocr_pictures(page, spans_all: list, kept_ids: set, dpi: int) -> list:
     ys = np.arange(H, dtype=np.float32)[:, None] / k
     xs = np.arange(W, dtype=np.float32)[None, :] / k
     for s in spans_all:
+        tx = s["text"].strip()
+        if id(s) not in kept_ids and (not any(c.isalnum() for c in tx) or (len(tx) == 1 and not tx.isdigit())):
+            continue        # dấu câu / ký tự lẻ không thành chữ (OCR đọc dấu thanh thành ";", ".", "Ñ"): mực đó của chữ bên dưới
         b = pymupdf.Rect(s["bbox"])
         sz = max(4.0, s["size"])
         x0, x1 = int(max(0, (b.x0 - 1.5) * k)), int(min(W, (b.x1 + 1.5) * k + 1))
@@ -754,6 +767,20 @@ def _ocr_pictures(page, spans_all: list, kept_ids: set, dpi: int) -> list:
         better = d < sub
         sub[better] = d[better]
         own_kept[y0:y1, x0:x1][better] = id(s) in kept_ids
+    # nét nghiêng của chữ in nghiêng ("1" của "172A") thò ra ngoài khung OCR: mực đen chưa thuộc từ nào, sát hai bên
+    # một từ đã thành chữ cũng là của từ đó (mực màu bên cạnh, ví dụ số viết tay "19" sát chữ "ngày", vẫn giữ làm hình)
+    neutral = ink & ((hi - lo) <= 30)
+    free = np.isinf(dist)
+    for s in spans_all:
+        if id(s) not in kept_ids:
+            continue
+        b = pymupdf.Rect(s["bbox"])
+        mx = 0.35 * max(4.0, s["size"])
+        y0, y1 = int(max(0, b.y0 * k)), int(min(H, b.y1 * k + 1))
+        for xa, xb in ((b.x0 - mx, b.x0 - 1.5), (b.x1 + 1.5, b.x1 + mx)):
+            xa, xb = int(max(0, xa * k)), int(min(W, xb * k + 1))
+            if xb > xa and y1 > y0:
+                own_kept[y0:y1, xa:xb] |= neutral[y0:y1, xa:xb] & free[y0:y1, xa:xb]
     keep = ink & ~own_kept
     if not keep.any():
         return []
@@ -890,15 +917,24 @@ def convert(doc, out: str, dpi: int = 200, progress=None, boxes: str = "wps") ->
                 para._p.append(parse_xml(_anchor(oid, pr.x0 * s, pr.y0 * s, pw, ph, z, False,
                                                  _picture(oid, rid, pw, ph))))
                 oid += 1
-        for r, _words, styled, size in ocr_items:
+        for r, words, styled, size in ocr_items:
             z += 1
-            line_h = max(r.height * s, 1.0)
+            # khung OCR chỉ ôm sát nét chữ: dòng cao cố định bằng khung đó làm Word cắt mất dấu (ấ, ỗ, Ủ) và chân chữ.
+            # Dòng cao đủ chứa dấu chồng của tiếng Việt; Word đặt chữ sát đáy dòng cao cố định (chân chữ dưới đường
+            # chân chữ ≈ 0,22 cỡ chữ): đặt khung theo đường chân chữ OCR, không theo đáy khung (dòng toàn số không có
+            # chân chữ, đáy khung cao hơn dòng có chữ "g", "y")
+            line_h = max(r.height * s, size * s * 1.45, 1.0)
+            try:
+                base = statistics.median(w["origin"][1] for w in words)
+            except Exception:
+                base = r.y1 - 0.2 * r.height
+            top = base * s - line_h + 0.22 * size * s
             bw = r.width * s * 1.15 + 4
             runs = _ocr_runs(styled, size, r.width, s)
             if boxes == "vml":
-                para._p.append(parse_xml(_vml_textbox(oid, r.x0 * s, r.y0 * s, bw, line_h, z, runs, line_h)))
+                para._p.append(parse_xml(_vml_textbox(oid, r.x0 * s, top, bw, line_h, z, runs, line_h)))
             else:
-                para._p.append(parse_xml(_anchor(oid, r.x0 * s, r.y0 * s, bw, line_h, z, False,
+                para._p.append(parse_xml(_anchor(oid, r.x0 * s, top, bw, line_h, z, False,
                                                  _textbox(runs, line_h, bw))))
             oid += 1
         for r, spans in ([] if ocr else lines):
