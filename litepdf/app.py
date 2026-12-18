@@ -2557,10 +2557,21 @@ class MainWindow(QMainWindow):
             ("mode", "Cách chuyển", "choice", self.cfg.get("word_mode", "exact"), [
                 ("exact", "Giữ đúng 100% bố cục (tờ rơi, hồ sơ, giấy tờ): chữ sửa được, hình và nền thành ảnh nền"),
                 ("flow", "Văn bản liền mạch (sách, báo cáo dài): dễ sửa và thêm bớt chữ, bố cục có thể lệch")]),
-            ("dpi", "Độ nét ảnh nền (DPI, chỉ dùng khi giữ đúng bố cục)", "int", 200, (100, 400))],
+            ("dpi", "Độ nét ảnh nền (DPI, chỉ dùng khi giữ đúng bố cục)", "int", 200, (100, 1200))],
             ok_text="Chọn nơi lưu…")
         if o is None:
             return
+        from . import docx_exact
+        if o["mode"] == "exact" and o["dpi"] > docx_exact.HEAVY_DPI:
+            n = t.model.page_count
+            r = t.model.doc[0].rect
+            mp = (o["dpi"] / 72) ** 2 * r.width * r.height / 1e6
+            if QMessageBox.question(
+                    self, APP_NAME,
+                    f"Độ nét {o['dpi']} DPI: ảnh nền mỗi trang khoảng {mp:.0f} triệu điểm ảnh ({n} trang).\n\n"
+                    "File Word sẽ nặng, chuyển lâu hơn và Word có thể mở chậm hoặc báo thiếu bộ nhớ (nhất là file nhiều "
+                    "trang). Thường 200–300 DPI là đủ nét để in.\n\nVẫn chuyển với độ nét này?") != QMessageBox.Yes:
+                return
         self.cfg["word_mode"] = o["mode"]
         out = self._out_path(t, "", ".docx", "Word (*.docx)")
         if not out:

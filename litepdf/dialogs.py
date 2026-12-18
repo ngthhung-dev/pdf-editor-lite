@@ -3123,8 +3123,10 @@ class OcrDialog(QDialog):
             self.lang.setEnabled(ok)
             note = ("Model PaddleOCR chạy hoàn toàn trên máy, nội dung không gửi đi đâu. Lớp chữ ẩn được đặt lên trang gốc nên "
                     "hình giữ nguyên độ nét. Chậm hơn Tesseract (vài giây mỗi trang). Đọc chữ Trung, Nhật rất tốt; "
-                    "model tiếng Hàn được tải về ở lần dùng đầu tiên (cần mạng). Chữ Việt nhiều dấu vẫn có thể sai, "
-                    "nên so thử với Tesseract trên tài liệu của bạn.")
+                    "model tiếng Hàn được tải về ở lần dùng đầu tiên (cần mạng).")
+            if "vie" in self.tess_langs:
+                note += (" Tài liệu tiếng Việt: nên dùng Tesseract (Tiếng Việt), RapidOCR hay mất dấu "
+                         "(“CỘNG” thành “CNG”, “Nguyễn” thành “Nguyn”).")
             if not ok:
                 note = "RapidOCR chưa được cài trong app. Bấm nút “Cài RapidOCR…” bên dưới (cần mạng, làm một lần)."
         else:

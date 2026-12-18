@@ -19,7 +19,7 @@ import pymupdf
 from . import tools
 from . import translate as T
 
-RAPID_LANGS = [("latin", "Tiếng Việt / chữ Latin có dấu"),
+RAPID_LANGS = [("latin", "Chữ Latin (tiếng Việt hay mất dấu: nên dùng Tesseract)"),
                ("multi", "Tiếng Trung (giản thể, phồn thể), Nhật, Anh, số"),
                ("korean", "Tiếng Hàn (+ Anh, số)")]
 
@@ -71,7 +71,7 @@ def add_text_layer(page, lines: list[tuple[tuple[float, float, float, float], st
     n = 0
     fonts: dict[str, str] = {}
     for (x0, y0, x1, y1), text in lines:
-        text = " ".join(str(text).split())
+        text = tools.vi_fix_spaces(" ".join(str(text).split()))      # chèn dấu cách OCR bỏ sót giữa hai tiếng
         w, h = (x1 - x0) * scale, (y1 - y0) * scale
         if not text or w < 2 or h < 2 or (h > 2.5 * w and len(text) > 2):
             continue
