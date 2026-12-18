@@ -1031,15 +1031,27 @@ class Viewer(QGraphicsView):
         if not ws:
             return []
         cached = self._rorder.get(i)
-        if cached is None or cached[0] is not ws:      # thứ tự mắt đọc của trang (tính một lần, đổi khi chữ trang đổi)
-            cached = (ws, tools.reading_order(ws))
+        if cached is None or cached[0] is not ws or cached[2] != self.rot[i][0]:      # thứ tự mắt đọc của trang (tính một lần, đổi khi chữ trang đổi)
+            if self.rot[i][0]:
+                # trang bị xoay (bản scan nằm ngang...): xếp thứ tự theo hướng đang hiển thị, không theo trang chưa xoay
+                # (nếu không, mỗi dòng nhìn thấy thành một cột và thứ tự chọn bị đảo lộn)
+                m = self.rot[i][1]
+                disp = []
+                for w in ws:
+                    r = pymupdf.Rect(w[:4]) * m
+                    r.normalize()
+                    disp.append((r.x0, r.y0, r.x1, r.y1, *w[4:]))
+                ws_disp = disp
+            else:
+                ws_disp = ws
+            cached = (ws, tools.reading_order(ws_disp), self.rot[i][0])
             self._rorder[i] = cached
         return cached[1]
 
     @staticmethod
     def _page_ends(_i: int) -> tuple:
-        """Hai điểm xa ngoài trang: điểm đầu gần chữ đầu tiên (trên cùng, bên trái), điểm cuối gần chữ cuối cùng."""
-        return pymupdf.Point(-1e5, -1e5), pymupdf.Point(1e5, 1e5)
+        """Đầu / cuối trang: None = từ chữ đầu tiên / tới chữ cuối cùng theo thứ tự mắt đọc."""
+        return None, None
 
     def _select_pages(self, parts: list) -> None:
         """parts: [(trang, điểm đầu, điểm cuối)] theo thứ tự trang. Ghép khung tô và chữ của từng trang."""
@@ -1050,7 +1062,18 @@ class Viewer(QGraphicsView):
             ordered = self._ordered(i)
             if not ordered:
                 continue
-            rects, text = tools.select_words(ordered, self._cells(i), pa, pb)
+            rot = self.rot[i][0]
+            if rot:       # thứ tự từ tính theo hướng hiển thị: đổi điểm sang hướng đó, khung tô đổi ngược về trang
+                pa = self.to_display(i, pa) if pa is not None else None
+                pb = self.to_display(i, pb) if pb is not None else None
+            rects, text = tools.select_words(ordered, ([], []) if rot else self._cells(i), pa, pb)
+            if rot:
+                back = []
+                for r in rects:
+                    r = pymupdf.Rect(r) * self.rot[i][2]
+                    r.normalize()
+                    back.append(r)
+                rects = back
             if rects:
                 sel[i] = rects
             if text:
