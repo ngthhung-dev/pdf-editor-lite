@@ -51,6 +51,42 @@ tất cả đủ hiểu đọc ký kia lời nói quả giống hủy huỷ bỏ
 """.split())
 
 
+# Các cặp tiếng hay đi liền nhau (văn bản hành chính, hợp đồng): phục hồi dấu theo ngữ cảnh khi OCR đọc mất / sai dấu
+# nhưng chữ vẫn là một tiếng hợp lệ ("ngay" → "ngày", "hợp đông" → "hợp đồng", "CUA BEN A" → "CỦA BÊN A").
+PHRASES = """
+hợp đồng, đồng ý, thỏa thuận, thoả thuận, bên a, bên b, của bên, cho bên, với bên, các bên, hai bên, đại diện,
+ngày tháng năm, ngày cấp, nơi cấp, sinh năm, sinh ngày, số tiền, tiền cọc, đặt cọc, bằng chữ, giá thuê nhà, cho thuê nhà,
+bên thuê, nhà ở, thời hạn, thời gian, thời điểm, trước thời hạn, hết hạn, kỳ hạn, thanh toán, phương thức thanh toán,
+hình thức, chuyển khoản, tiền mặt, thanh lý, vi phạm, bồi thường, chịu trách nhiệm, nghĩa vụ, quyền lợi, lợi ích,
+cam kết, điều khoản, điều kiện, hiệu lực, kể từ ngày, đến ngày, ngày ký, thành phố hồ chí minh, quận, huyện, phường,
+thị trấn, tỉnh, địa chỉ, tại địa chỉ, diện tích, thực địa, thửa đất, đất ở, quyền sử dụng, sở hữu, giấy chứng nhận,
+giấy tờ, hồ sơ, mặt bằng, trên đất, bàn giao, hiện trạng, căn nhà, toàn bộ, một phần, phần thửa, tờ bản đồ, nhà nước,
+pháp luật, pháp lý, quy định, theo quy định, tòa án, thẩm quyền, giải quyết, hòa giải, tranh chấp, thương lượng,
+chi phí, xây dựng, sửa chữa, trang trí, đầu tư, khấu hao, chia đều, còn lại, tổn thất, cơ sở vật chất,
+dịch bệnh, thiên tai, chiến tranh, bất khả kháng, thông báo, ngưng hoạt động, kinh doanh, nhà hàng, mục đích,
+đúng mục đích, được thuê, lý do chính đáng, đơn phương, đình chỉ, thực hiện, hành vi, ưu tiên, nhân thân, thông tin,
+chính xác, sự thật, tự chịu, đã khai, đã ghi, ghi trong, bên kia, như nhau, giống nhau, giá trị, lập thành, các bản,
+giữ bản, trước đây, đối tác, bị hủy bỏ, hủy bỏ, đọc lại, đã hiểu, hiểu rõ, tất cả, những thỏa thuận, việc ký,
+ký và ghi rõ họ tên, tôi đã đọc và đồng ý, cùng nhau, phù hợp, mô hình, toàn quyền, tiền nước, tiền điện, điện thoại,
+vệ sinh, nghìn đồng, triệu đồng, trăm nghìn, mươi triệu, bốn mươi, hai mươi, năm mươi, sáu mươi, cụ thể, như sau,
+sau đây, các quyền sau đây, các nghĩa vụ sau đây, để lại, không được, không quá, ngày làm việc, chuyển nhượng,
+sang nhượng, cho thuê lại, phải thông báo, trả lại, trả tiền, tiền thuê, đúng kỳ, nhận đủ, nhận nhà, bảo đảm, đảm bảo,
+ổn định, hỗ trợ, giấy phép, xin sửa, tạo điều kiện, thuận lợi, hiệu quả, lấy lại, trong thời gian, mà không, nếu bên,
+nếu có, trường hợp, mà gây thiệt hại, phải bồi thường, tương đương, bổ sung, phụ lục, dự toán, chi tiết, tính tại,
+cộng hòa xã hội chủ nghĩa việt nam, độc lập tự do hạnh phúc, đối tượng, giá thuê, thời hạn thuê, sẽ hoàn trả,
+miễn phí, tiền thuê nhà, trách nhiệm do vi phạm hợp đồng, cam kết của các bên, điều khoản cuối cùng,
+nghĩa vụ và quyền của bên, phương thức thanh toán, hàng tháng, tài sản gắn liền, các điều khoản, đối với,
+giá thuê nhà và phương thức, diện tích đất thực địa, đất thực địa, cụ thể như sau, tiền thuê nhà, có các nghĩa vụ,
+có các quyền, sử dụng ổn định, trả mặt bằng, mặt bằng cho, tài sản, quyền sau đây, hết hạn hợp đồng, cần phải,
+bằng cách hòa giải, nếu hòa giải, không thành thì đưa ra, để được giải quyết, thực hiện đúng và đầy đủ tất cả,
+đã tự đọc lại hợp đồng này, hợp đồng này, kể từ ngày ký, đều bị hủy bỏ, đại diện bên, thuê nhà từ ngày,
+tính tiền nhà, nhận đủ tiền thuê, sẽ mất, không lấy lại, lấy lại mặt bằng, bổ sung phụ lục, các bản đều giống nhau,
+hai bên đã hiểu rõ, việc ký hợp đồng này, đã ghi trong hợp đồng này, nếu bên nào vi phạm, mà gây thiệt hại,
+thì phải bồi thường, hôm nay ngày, ngày tháng, tháng năm, thửa đất số, một phần thửa, tờ bản đồ số
+"""
+PHRASES = [" ".join(p.split()) for p in PHRASES.replace("\n", " ").split(",") if p.strip()]
+
+
 def nfc(s: str) -> str:
     return unicodedata.normalize("NFC", s)
 
@@ -310,6 +346,88 @@ def _candidates(w: Word, votes: Counter, uni: Counter, bi: Counter, memory: dict
     return [(round(p, 2), c if "đọc lại" in s else match_case(core, c), s) for p, c, s in out]
 
 
+_PHRASE_PAIRS: set = set()
+_BEFORE_NUM = {"thang": "tháng", "ngay": "ngày", "nam": "năm", "so": "số", "thăng": "tháng", "ngây": "ngày"}
+
+
+def pair_table(words: list[Word]) -> dict:
+    """Bảng cặp tiếng theo mặt chữ không dấu: {"hop dong": Counter({"hợp đồng": 25, "hợp đông": 6})}.
+    Đếm các cặp tiếng đúng chính tả trong tài liệu, cộng các cụm thông dụng (PHRASES)."""
+    table: dict[str, Counter] = {}
+
+    def add(a: str, b: str, n: int):
+        table.setdefault(fold(a) + " " + fold(b), Counter())[a + " " + b] += n
+    for ph in PHRASES:
+        toks = ph.split()
+        for x, y in zip(toks, toks[1:]):
+            add(x, y, 6)
+            _PHRASE_PAIRS.add(x + " " + y)
+    prev = None
+    for w in words:
+        _a, core, _b = _split_core(w.text)
+        tok = core.lower() if core and core.isalpha() and syllable_ok(core.lower()) else None
+        if prev is not None and tok and prev[0] == w.line:
+            add(prev[1], tok, 1)
+        prev = (w.line, tok) if tok else None
+    return table
+
+
+def context_fixes(lw: list[Word], table: dict, skip) -> list[Word]:
+    """Phục hồi dấu theo ngữ cảnh trên một dòng: tiếng hợp lệ nhưng sai / mất dấu ("ngay 20 thang" → "ngày ... tháng",
+    "hợp đông" → "hợp đồng", "CUA BEN A" → "CỦA BÊN A"). Đặt w.fix, w.auto ("ngữ cảnh" nếu chắc) và trả về các từ đề xuất."""
+    first, last, edit = [], [], []
+    for w in lw:
+        _a, core, _b = _split_core(w.fix if w.fix is not None else w.text)
+        parts = [p.lower() for p in tools.vi_fix_spaces(core).split()] if core else []
+        parts = [p if p.isalpha() else None for p in parts] or [None]
+        first.append(parts[0])
+        last.append(parts[-1])
+        # chỉ sửa từ một tiếng, chưa sửa, không phải chữ viết tay; từ đã sửa vẫn làm ngữ cảnh cho từ bên cạnh
+        edit.append(len(parts) == 1 and parts[0] is not None and w.fix is None and not skip(w))
+    best: dict[int, tuple] = {}            # vị trí → (điểm, chữ mới, chắc)
+    for i in range(len(lw) - 1):
+        a, b = last[i], first[i + 1]
+        if not a or not b or not (edit[i] or edit[i + 1]):
+            continue
+        cnt = table.get(fold(a) + " " + fold(b))
+        if not cnt:
+            continue
+        top, n_top = cnt.most_common(1)[0]
+        cur = a + " " + b
+        n_cur = cnt.get(cur, 0)
+        if top == cur or n_top < max(3, 2 * n_cur + 1):
+            continue
+        sure = n_top >= 6 and n_top >= 3 * n_cur + 3
+        na, nb = top.split()
+        for j, new, old in ((i, na, a), (i + 1, nb, b)):
+            if not edit[j] or new == old:
+                continue
+            if old in COMMON and new not in COMMON and top not in _PHRASE_PAIRS:
+                continue                   # đừng đổi tiếng thông dụng thành tiếng ít gặp ("đồng" → "đông")
+            if j not in best or best[j][0] < n_top:
+                best[j] = (n_top, new, sure)
+    # trước một con số: "thang 12" → "tháng 12", "ngay 15" → "ngày 15", "nam 2024" → "năm 2024", "so 1253" → "số 1253"
+    for i in range(len(lw) - 1):
+        if not edit[i] or i in best:
+            continue
+        nxt = lw[i + 1].text.strip(_PUNCT)
+        if not nxt[:1].isdigit():
+            continue
+        new = _BEFORE_NUM.get(first[i])
+        if new and (first[i] != "nam" or (len(nxt) == 4 and nxt.isdigit())):
+            best[i] = (99, new, True)
+    out = []
+    for j, (_n, new, sure) in sorted(best.items()):
+        w = lw[j]
+        pre, core, post = _split_core(w.text)
+        fixed = pre + match_case(core, new) + post
+        w.cands = [match_case(core, new)] + [c for c in w.cands if c.lower() != new]
+        if sure:
+            w.fix, w.auto = fixed, "ngữ cảnh"
+        out.append(w)
+    return out
+
+
 def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True, progress=None, cancel=None) -> list[Word]:
     """Tìm và tự sửa các từ OCR nghi sai trên các trang (chưa ghi vào tài liệu). Trả về danh sách từ nghi sai, mỗi từ có
     .fix (chữ tự sửa, hoặc None) và .cands (gợi ý)."""
@@ -320,6 +438,7 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
         per_page[p] = ws
         allw += ws
     uni, bi = build_vocab(allw)
+    pairs = pair_table(allw)
     memory = {nfc(k).lower(): nfc(v) for k, v in (memory or {}).items()}
     # tài liệu tiếng Việt (nhiều chữ có dấu): soát cả dòng không dấu (tiêu đề in hoa "DIEU 3: GIA THUE...")
     vi_doc = sum(any(ord(c) > 127 for c in w.text) for w in allw) > 0.15 * max(1, len(allw))
@@ -350,6 +469,8 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
             sus = [w for w in lw if (vi_line or any(c in _JUNK for c in w.text)) and suspicious(w.text)
                    and not by_hand(w)]
             if not sus:
+                if vi_line:
+                    found += context_fixes(lw, pairs, by_hand)
                 continue
             votes = reread_line(doc[p], lw, sus, lang) if reread else {}
             for w in sus:
@@ -385,6 +506,8 @@ def analyse(doc, pages: list[int], lang: str, memory: dict, reread: bool = True,
                 if sum(c.isalnum() for c in w.text) < 2 and w.fix is None:
                     continue                  # mẩu hoa văn / nét lẻ ("6®", "2%"): không đưa vào danh sách soát
                 found.append(w)
+            if vi_line:                       # sau khi sửa các từ nghi sai: phục hồi dấu theo ngữ cảnh cả dòng
+                found += [w for w in context_fixes(lw, pairs, by_hand) if w not in sus]
         if progress:
             progress(n + 1, len(pages))
     return found
@@ -432,27 +555,54 @@ def apply_fixes(doc, words: list[Word]) -> int:
         # (chuyển sang Word ra một dòng liền, không bị tách khung)
         spans = [s for b in page.get_text("dict").get("blocks", []) for ln in b.get("lines", [])
                  for s in ln.get("spans", []) if s["text"].strip()]
-        base = {}
+        orig = [pymupdf.Rect(s["bbox"]) for s in spans]
+        try:          # Tesseract gộp hai dòng (khung từ cao gấp đôi): thu khung về đúng dòng trước khi xoá / ghi chữ
+            from .docx_exact import _fix_tall_words
+            _fix_tall_words(spans)
+        except Exception:
+            pass
+        base, rects = {}, {}
         for w in ws:
-            hit = [s for s in spans if pymupdf.Rect(s["bbox"]).intersects(w.rect)
-                   and (pymupdf.Rect(s["bbox"]) & w.rect).get_area() > 0.3 * w.rect.get_area()]
+            hit = [(s, o) for s, o in zip(spans, orig) if o.intersects(w.rect)
+                   and (o & w.rect).get_area() > 0.3 * w.rect.get_area()]
             if hit:
-                base[id(w)] = (hit[0]["origin"][1], hit[0]["size"])
+                # đúng chữ của từ đó trước (khung cũ cao gấp đôi có thể chồng lên chữ dòng bên cạnh)
+                same = [(s, o) for s, o in hit if nfc(s["text"].strip()) in (w.text, w.text.strip(_PUNCT))
+                        or w.text in nfc(s["text"])]
+                s, o = max(same or hit, key=lambda so: (pymupdf.Rect(so[0]["bbox"]) & w.rect).get_area())
+                base[id(w)] = (s["origin"][1], s["size"])
+                nb = pymupdf.Rect(s["bbox"])
+                if nb != o:                 # khung đã thu: lấy phần dọc mới, giữ bề ngang của từ
+                    rects[id(w)] = pymupdf.Rect(w.rect.x0, nb.y0, w.rect.x1, nb.y1)
+        # việc ghi: (khung, chữ mới, (chân chữ, cỡ), có tính là đã sửa)
+        jobs = []
         for w in ws:
-            r = w.rect
-            band = pymupdf.Rect(r.x0 + min(0.5, r.width * 0.1), r.y0 + 0.3 * r.height,
-                                r.x1 - min(0.5, r.width * 0.1), r.y1 - 0.3 * r.height)
-            page.add_redact_annot(band if not band.is_empty else r, fill=False, cross_out=False)
+            r = rects.get(id(w), w.rect)
+            jobs.append((r, " ".join(w.fix.split()),
+                         base.get(id(w), (r.y1 - 0.22 * r.height, max(3.0, r.height * 0.78))), True))
+
+        def band_of(r):
+            b = pymupdf.Rect(r.x0 + min(0.5, r.width * 0.1), r.y0 + 0.3 * r.height,
+                             r.x1 - min(0.5, r.width * 0.1), r.y1 - 0.3 * r.height)
+            return b if not b.is_empty else r
+        bands = [band_of(r) for r, *_ in jobs]
+        # chữ ẩn của từ có khung cao gấp đôi (dòng bị gộp) chạm vùng xoá của từ dòng bên cạnh sẽ bị xoá lây:
+        # xoá luôn rồi ghi lại đúng chỗ đã thu
+        used = {id(s) for w in ws for s in spans if base.get(id(w)) == (s["origin"][1], s["size"])}
+        for s, o in zip(spans, orig):
+            nb = pymupdf.Rect(s["bbox"])
+            if nb != o and id(s) not in used and any(o.intersects(b) for b in bands) and s["text"].strip():
+                jobs.append((nb, " ".join(s["text"].split()), (s["origin"][1], s["size"]), False))
+                bands.append(band_of(nb))
+        for b in bands:
+            page.add_redact_annot(b, fill=False, cross_out=False)
         page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                               text=pymupdf.PDF_REDACT_TEXT_REMOVE)
         fonts: dict[str, str] = {}
-        for w in ws:
-            text = " ".join(w.fix.split())
+        for r, text, (y, size), counted in jobs:
             if not text:
-                n += 1                        # để trống: xoá chữ rác
+                n += counted                  # để trống: xoá chữ rác
                 continue
-            r = w.rect
-            y, size = base.get(id(w), (r.y1 - 0.22 * r.height, max(3.0, r.height * 0.78)))
             try:
                 font, path = tools.pick_font_file("Arial", 0, text)
             except Exception:
@@ -467,12 +617,12 @@ def apply_fixes(doc, words: list[Word]) -> int:
                 kw = {"fontname": fonts.setdefault(path, f"ocrfix{len(fonts)}"), "fontfile": path}
             try:
                 page.insert_text(pt, text, fontsize=size, render_mode=3, morph=(pt, pymupdf.Matrix(r.width / tw, 1)), **kw)
-                n += 1
+                n += counted
             except Exception:
                 try:
                     tw2 = pymupdf.get_text_length(text, "helv", size) or r.width
                     page.insert_text(pt, text, fontsize=size, render_mode=3, morph=(pt, pymupdf.Matrix(r.width / tw2, 1)))
-                    n += 1
+                    n += counted
                 except Exception:
                     pass
     if by_page:
