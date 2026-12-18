@@ -144,8 +144,9 @@ def _vml_textbox(oid: int, x: float, y: float, w: float, h: float, z: int, runs_
             f'</w:txbxContent></v:textbox><w10:wrap anchorx="page" anchory="page"/></v:shape></w:pict></w:r>')
 
 
-def _lines(page) -> list:
-    """Các dòng chữ ngang nhìn thấy được: [(khung, [span...])]."""
+def _lines(page, ocr: bool = False) -> list:
+    """Các dòng chữ ngang nhìn thấy được: [(khung, [span...])].
+    ocr: trang bản scan đã OCR, lấy cả lớp chữ ẩn (chữ nhìn thấy nằm trong ảnh)."""
     out = []
     d = tools.text_dict(page)
     for b in d.get("blocks", []):
@@ -153,7 +154,7 @@ def _lines(page) -> list:
             dx, dy = ln.get("dir", (1, 0))
             if abs(dy) > 0.01 or dx < 0:
                 continue
-            spans = [s for s in ln.get("spans", []) if s["text"].strip() and s.get("alpha", 255) > 0]
+            spans = [s for s in ln.get("spans", []) if s["text"].strip() and (ocr or s.get("alpha", 255) > 0)]
             # khoảng trống lớn giữa hai mẩu chữ (cột, ô của bảng): tách thành khung riêng để mỗi phần đứng đúng chỗ
             groups: list[list] = []
             for sp in spans:
@@ -169,20 +170,28 @@ def _lines(page) -> list:
     return out
 
 
-def _background(doc, pno: int, lines: list, dpi: int) -> tuple[bytes, str]:
-    """Ảnh trang không có những dòng chữ sẽ đặt lại thành khung chữ."""
+def _background(doc, pno: int, lines: list, dpi: int, ocr: bool = False) -> tuple[bytes, str]:
+    """Ảnh trang không có những dòng chữ sẽ đặt lại thành khung chữ.
+    ocr: bản scan đã OCR, chữ nhìn thấy nằm trong ảnh: tô trắng chỗ các dòng chữ trên ảnh nền để Word chỉ còn chữ thật
+    (không chồng hai lớp chữ); hình, con dấu, chữ ký ngoài các dòng chữ vẫn giữ."""
     tmp = pymupdf.open()
     tmp.insert_pdf(doc, from_page=pno, to_page=pno)
     pg = tmp[0]
     for r, spans in lines:
         for s in spans:
             sb = pymupdf.Rect(s["bbox"])
+            if ocr:
+                # khung OCR thường sát thân chữ: nới lên trên cho hết dấu thanh / dấu mũ tiếng Việt, xuống dưới cho hết
+                # chân chữ (g, y, p); phần nới có chạm dòng bên cạnh cũng không sao vì dòng đó cũng thành chữ thật
+                pg.add_redact_annot(sb + (-1.5, -0.45 * s["size"], 1.5, 0.25 * s["size"]), fill=(1, 1, 1),
+                                    cross_out=False)
+                continue
             o = pymupdf.Point(s["origin"])
             band = pymupdf.Rect(sb.x0 + 0.2, o.y - 0.5 * s["size"], sb.x1 - 0.2, o.y - 0.2 * s["size"])
             pg.add_redact_annot(band if not band.is_empty else sb, fill=False, cross_out=False)
     if lines:
-        pg.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
-                            text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+        pg.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS if ocr else pymupdf.PDF_REDACT_IMAGE_NONE,
+                            graphics=pymupdf.PDF_REDACT_LINE_ART_NONE, text=pymupdf.PDF_REDACT_TEXT_REMOVE)
     rect = pg.rect
     z = dpi / 72
     # ảnh nền không quá 4000 điểm ảnh mỗi chiều / 12 triệu điểm ảnh: ảnh quá lớn làm Word báo lỗi khi mở (thiếu bộ nhớ)
@@ -207,7 +216,8 @@ def convert(doc, out: str, dpi: int = 200, progress=None, boxes: str = "wps") ->
         if progress:
             progress(pno, n)
         rot = page.rotation
-        lines = _lines(page) if rot == 0 else []       # trang bị xoay: giữ cả trang thành ảnh cho chắc đúng
+        ocr = rot == 0 and tools.is_ocr_page(page)     # bản scan đã OCR: dùng lớp chữ ẩn làm chữ thật trong Word
+        lines = _lines(page, ocr) if rot == 0 else []  # trang bị xoay: giữ cả trang thành ảnh cho chắc đúng
         W, H = page.rect.width, page.rect.height
         s = min(1.0, WORD_MAX / max(W, H))
         sec = wd.sections[0] if pno == 0 else wd.add_section(WD_SECTION.NEW_PAGE)
@@ -218,7 +228,7 @@ def convert(doc, out: str, dpi: int = 200, progress=None, boxes: str = "wps") ->
         pf = para.paragraph_format
         pf.space_before = pf.space_after = Pt(0)
         pf.line_spacing = Pt(1)
-        img, _ext = _background(doc, pno, lines, dpi)
+        img, _ext = _background(doc, pno, lines, dpi, ocr)
         rid, _image = wd.part.get_or_add_image(io.BytesIO(img))
         z = 1
         para._p.append(parse_xml(_anchor(oid, 0, 0, W * s, H * s, z, True, _picture(oid, rid, W * s, H * s))))

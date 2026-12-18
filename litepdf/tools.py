@@ -721,22 +721,105 @@ def pdf_to_html(doc, out: str) -> None:
         f.write("</body></html>")
 
 
+def ocr_spans(page) -> list:
+    """Các mẩu chữ ẩn (lớp chữ do OCR đặt lên bản scan: chữ không vẽ ra, chỉ để chọn / tìm) nằm ngang."""
+    out = []
+    for b in text_dict(page).get("blocks", []):
+        for ln in b.get("lines", []):
+            dx, dy = ln.get("dir", (1, 0))
+            if abs(dy) > 0.01 or dx < 0:
+                continue
+            for s in ln.get("spans", []):
+                if s.get("alpha", 255) == 0 and s["text"].strip():
+                    out.append(s)
+    return out
+
+
+def is_ocr_page(page) -> bool:
+    """Trang có lớp chữ OCR: chữ thật của trang gần như toàn là chữ ẩn (chữ nhìn thấy nằm trong ảnh scan / nét vẽ)."""
+    try:
+        hidden = shown = 0
+        for b in text_dict(page).get("blocks", []):
+            for ln in b.get("lines", []):
+                for s in ln.get("spans", []):
+                    n = len(s["text"].strip())
+                    if s.get("alpha", 255) == 0:
+                        hidden += n
+                    else:
+                        shown += n
+        return hidden >= 10 and hidden > 2 * shown
+    except Exception:
+        return False
+
+
+def ocr_pages_as_text(doc) -> tuple[object, int]:
+    """Bản sao tài liệu cho việc xuất Word liền mạch: trang bản scan đã OCR được dựng lại thành chữ thật nhìn thấy
+    (bỏ ảnh scan), các trang khác giữ nguyên. Trả về (tài liệu mới, số trang đã dựng lại)."""
+    out = pymupdf.open()
+    n = 0
+    for i, page in enumerate(doc):
+        if page.rotation or not is_ocr_page(page):
+            out.insert_pdf(doc, from_page=i, to_page=i)
+            continue
+        spans = ocr_spans(page)
+        np_ = out.new_page(width=page.rect.width, height=page.rect.height)
+        fonts: dict[str, str] = {}
+        for s in spans:
+            text = " ".join(s["text"].split())
+            size = max(3.0, float(s["size"]))
+            sb = pymupdf.Rect(s["bbox"])
+            o = pymupdf.Point(s["origin"]) - page.rect.tl
+            try:
+                font, path = pick_font_file("Arial", 0, text)
+            except Exception:
+                font, path = pymupdf.Font("helv"), None
+            kw = {}
+            if path:
+                kw = {"fontname": fonts.setdefault(path, f"F{len(fonts)}"), "fontfile": path}
+            try:
+                tw = font.text_length(text, size) or 1
+                k = sb.width / tw if sb.width > 1 else 1.0
+                if 0.6 < k < 1.0:            # chữ dài hơn khung OCR: thu cỡ chữ cho vừa, khỏi chồng sang chữ bên cạnh
+                    size *= k
+                np_.insert_text(o, text, fontsize=size, **kw)
+            except Exception:
+                try:
+                    np_.insert_text(o, text, fontsize=size)
+                except Exception:
+                    pass
+        n += 1
+    return out, n
+
+
 def pdf_to_docx(pdf_path: str, out: str) -> None:
     try:
         from pdf2docx import Converter
     except Exception as e:
         raise PdfError("Thiếu thư viện pdf2docx (chạy lại file cài đặt để bổ sung). " + str(e))
     import logging
+    import tempfile
     logging.disable(logging.CRITICAL)
+    src, tmp = pdf_path, None
     try:
         d = pymupdf.open(pdf_path)
-        if d.needs_pass == 0 and add_missing_tounicode(d):
-            d.saveIncr()
-        d.close()
+        try:
+            if d.needs_pass == 0:
+                changed = add_missing_tounicode(d)
+                # bản scan đã OCR: chữ nằm trong ảnh, lớp chữ thì ẩn nên pdf2docx bỏ qua; dựng lại thành chữ thật để
+                # Word ra chữ sửa / chọn được thay vì ảnh. Ghi ra file tạm riêng (không đụng file đầu vào).
+                nd, n = ocr_pages_as_text(d)
+                if n or changed:
+                    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix="litepdf_word_")
+                    os.close(fd)
+                    (nd if n else d).save(tmp, garbage=3, deflate=True)
+                    src = tmp
+                nd.close()
+        finally:
+            d.close()
     except Exception:
-        pass
+        src = pdf_path
     try:
-        cv = Converter(pdf_path)
+        cv = Converter(src)
         cv.convert(out)
         cv.close()
         from . import ooxml_fix
@@ -745,6 +828,11 @@ def pdf_to_docx(pdf_path: str, out: str) -> None:
         raise PdfError(f"Không chuyển được sang Word: {e}")
     finally:
         logging.disable(logging.NOTSET)
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def pdf_to_xlsx(doc, out: str) -> int:
