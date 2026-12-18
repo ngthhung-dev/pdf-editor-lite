@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 W, H = 380, 132
 CARD_BG = QColor(255, 255, 255, 185)        # nền thẻ trắng trong suốt một phần
-CARD_BORDER = QColor(160, 166, 175, 150)
+CARD_BORDER = QColor(160, 166, 175, 60)         # viền rất nhạt
 
 
 class LoadingCard(QWidget):
