@@ -195,39 +195,56 @@ def _ocr_word_ok(word: str) -> bool:
     return bool(al) and not any(ch in _JUNK for ch in t) and al / len(t) >= 0.5
 
 
-def _stroke_reader(page, dpi: int = 150):
-    """Hàm đo độ dày nét chữ trung bình (điểm ảnh) trong một khung trên ảnh trang: chữ đậm có nét dày hơn hẳn."""
-    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
+def _ink_reader(page, dpi: int = 150):
+    """Hàm đo mực trong một khung trên ảnh trang: (độ dày nét trung bình, độ đậm màu của mực).
+    Nét dày hơn hẳn: chữ đậm. Mực có màu (xanh, đỏ, tím): chữ ký, chữ viết tay, con dấu, không phải chữ in."""
+    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
     k, W, H, st = dpi / 72, pix.width, pix.height, pix.stride
     try:
         import numpy as np
-        arr = np.frombuffer(pix.samples, np.uint8).reshape(H, st)[:, :W]
+        arr = np.frombuffer(pix.samples, np.uint8).reshape(H, st)[:, :W * 3].reshape(H, W, 3)
     except Exception:
         arr = None
     buf = pix.samples
 
-    def stroke(r) -> float:
+    def ink(r) -> tuple[float, float]:
         x0, y0 = max(0, int(r.x0 * k)), max(0, int(r.y0 * k))
         x1, y1 = min(W, int(r.x1 * k) + 1), min(H, int(r.y1 * k) + 1)
         if x1 - x0 < 2 or y1 - y0 < 2:
-            return 0.0
+            return 0.0, 0.0
         if arr is not None:
-            on = arr[y0:y1, x0:x1] < 140
+            box = arr[y0:y1, x0:x1].astype(np.int16)
+            lo, hi = box.min(axis=2), box.max(axis=2)
+            on = lo < 140
             dark = int(on.sum())
             runs = int(on[:, 0].sum()) + int((on[:, 1:] & ~on[:, :-1]).sum())
+            chroma = float((hi - lo)[on].mean()) if dark else 0.0
         else:
             dark = runs = 0
+            csum = 0
             for y in range(y0, y1):
                 prev = False
-                for v in buf[y * st + x0: y * st + x1]:
-                    cur = v < 140
+                for x in range(x0, x1):
+                    o = y * st + x * 3
+                    px = buf[o:o + 3]
+                    cur = min(px) < 140
                     if cur:
                         dark += 1
                         runs += not prev
+                        csum += max(px) - min(px)
                     prev = cur
-        return dark / runs if runs else 0.0
+            chroma = csum / dark if dark else 0.0
+        return (dark / runs if runs else 0.0), chroma
 
-    return stroke
+    return ink
+
+
+def _vi_word_ok(word: str) -> bool:
+    """Từ có chữ cái tiếng Việt (có dấu) phải ghép được từ các tiếng hợp lệ; OCR đọc nhầm chữ viết tay hay ra "thrē"."""
+    for tok in re.findall(r"[^\W\d_]+", tools.vi_fix_spaces(word)):
+        if any(ord(c) > 127 for c in tok) and not tools._vi_syllable(tok.lower()):
+            return False
+    return True
 
 
 def _ocr_lines(page, lines: list) -> list:
@@ -237,6 +254,24 @@ def _ocr_lines(page, lines: list) -> list:
     - cỡ chữ: thân bài dùng chung một cỡ (đo theo bề rộng dòng), tiêu đề to hơn hẳn thì giữ cỡ riêng;
     - chữ đậm: đo độ dày nét chữ trên ảnh scan.
     Trả về [(khung, [span...], [(chữ, đậm)...], cỡ chữ)]."""
+    ink = _ink_reader(page)
+    sizes = [s["size"] for _r, spans in lines for s in spans if s["text"].strip()]
+    med_size = statistics.median(sizes) if sizes else 0.0
+    measured: dict[int, tuple[float, float]] = {}
+
+    def ink_of(s):
+        if id(s) not in measured:
+            measured[id(s)] = ink(pymupdf.Rect(s["bbox"]))
+        return measured[id(s)]
+
+    def handwritten(s) -> bool:
+        """Chữ ký, chữ viết tay, con dấu: mực màu, cỡ to bất thường, hoặc OCR đọc ra chữ không thành tiếng Việt."""
+        if ink_of(s)[1] > 45:
+            return True
+        if med_size and s["size"] > 2.0 * med_size:
+            return True
+        return not _vi_word_ok(s["text"])
+
     kept = []
     for _r, spans in lines:
         # từ rác (chữ viết tay, con dấu, hoa văn OCR đọc nhầm) giữ lại trên ảnh nền: tách dòng thành các đoạn chữ thật
@@ -244,7 +279,8 @@ def _ocr_lines(page, lines: list) -> list:
         for s in spans:
             if not s["text"].strip():
                 continue
-            if _ocr_word_ok(s["text"]) or all(ch in ",.:;)(-–—/" for ch in s["text"].strip()):
+            punct = all(ch in ",.:;)(-–—/" for ch in s["text"].strip())
+            if punct or (_ocr_word_ok(s["text"]) and not handwritten(s)):
                 cur.append(s)
             elif cur:
                 parts.append(cur)
@@ -262,12 +298,11 @@ def _ocr_lines(page, lines: list) -> list:
             kept.append((r, words))
     if not kept:
         return []
-    stroke = _stroke_reader(page)
     mf = _metric_font(OCR_FONT, False, False)
     info = []
     for r, words in kept:
         texts = [tools.vi_fix_spaces(" ".join(s["text"].split())) for s in words]
-        sw = [stroke(pymupdf.Rect(s["bbox"])) for s in words]
+        sw = [ink_of(s)[0] for s in words]
         text = " ".join(texts)
         fit = r.width / max(0.1, _text_width(mf, text, 1.0))
         tess = statistics.median(s["size"] for s in words)

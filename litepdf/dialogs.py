@@ -3061,7 +3061,7 @@ class OcrDialog(QDialog):
         self.lang = QComboBox()
         fl.addRow("Ngôn ngữ:", self.lang)
         self.dpi = QSpinBox()
-        self.dpi.setRange(150, 600)
+        self.dpi.setRange(150, 1200)
         self.dpi.setSingleStep(50)
         self.dpi.setValue(int(saved.get("dpi", 300)))
         fl.addRow("Độ phân giải quét:", self.dpi)
