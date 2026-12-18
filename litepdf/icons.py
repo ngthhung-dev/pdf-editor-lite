@@ -160,6 +160,14 @@ def _cross(p, cx, cy, r=2.6, color="#d93025"):
     p.setPen(pen)
 
 
+def _check(p, cx, cy, color="#188038"):
+    """Dấu tích (đúng / đã sửa) có tâm quanh (cx, cy)."""
+    pen = p.pen()
+    p.setPen(QPen(QColor(color), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    _poly(p, [(cx - 4.5, cy), (cx - 1.5, cy + 3), (cx + 5, cy - 4.5)])
+    p.setPen(pen)
+
+
 def _arrow(p, x1, y1, x2, y2, head=3.0, color=None):
     import math
     pen = p.pen()
@@ -267,6 +275,10 @@ ICONS.update({
     "ocr": lambda p: (_poly(p, [(3, 8), (3, 4), (7, 4)]), _poly(p, [(17, 4), (21, 4), (21, 8)]),
                       _poly(p, [(21, 16), (21, 20), (17, 20)]), _poly(p, [(7, 20), (3, 20), (3, 16)]),
                       _text(p, "A", (5, 5, 14, 14), 11)),
+    # Soát lỗi chữ OCR: khung quét OCR quanh chữ "A", dấu tích xanh ở góc dưới phải
+    "ocrfix": lambda p: (_poly(p, [(3, 7), (3, 3.5), (6.5, 3.5)]), _poly(p, [(13.5, 3.5), (17, 3.5), (17, 7)]),
+                         _poly(p, [(6.5, 16.5), (3, 16.5), (3, 13)]),
+                         _text(p, "A", (3.5, 3.5, 13, 13), 9.5), _check(p, 13, 17, "#188038")),
     "compress": lambda p: (_arrow(p, 12, 2.5, 12, 9, 3.2), _arrow(p, 12, 21.5, 12, 15, 3.2),
                            p.drawLine(QPointF(4, 12), QPointF(20, 12))),
     "signhidden": lambda p: (_shield(p), p.drawLine(QPointF(5, 20), QPointF(19, 5))),
@@ -310,7 +322,7 @@ MENU_ICONS = {
     "Xoá tất cả bookmark": "bookmark_del",
     "Dịch tài liệu sang ngôn ngữ khác…": "translate", "Rà soát / sửa câu dịch của trang này…": "edittext", "PDF → Word (.docx)…": "word", "PDF → Excel (.xlsx)…": "excel", "PDF → Ảnh (PNG/JPG)…": "toimg",
     "PDF → Văn bản (.txt)…": "txt", "Xuất mọi hình ảnh trong PDF ra thư mục…": "saveimg", "PDF → HTML…": "html",
-    "Ảnh / Word / Excel / PowerPoint → PDF…": "topdf", "Visio (.vsdx) → PDF / Ảnh chất lượng cao…": "toimg", "Nhận dạng chữ (OCR) cho bản scan…": "ocr",
+    "Ảnh / Word / Excel / PowerPoint → PDF…": "topdf", "Visio (.vsdx) → PDF / Ảnh chất lượng cao…": "toimg", "Nhận dạng chữ (OCR) cho bản scan…": "ocr", "Soát lỗi chữ OCR…": "ocrfix",
     "Nén giảm dung lượng…": "compress",
     "Ký số không hiện khung chữ ký…": "signhidden", "Gỡ mật khẩu": "unlock",
     "Mở thư mục chứng thư gốc tin cậy": "certfolder", "Giới thiệu": "info", "Kiểm tra cập nhật…": "update", "Danh sách phím tắt": "keys", "Hướng dẫn sử dụng": "guide",
