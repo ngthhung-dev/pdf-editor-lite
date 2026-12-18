@@ -42,7 +42,7 @@ Số sau chữ `build` là số bản: số càng lớn thì bản càng mới. 
 - PDF → Word, Excel, ảnh (PNG/JPG), văn bản, HTML; xuất mọi hình ảnh trong PDF ra thư mục.
 - Nén giảm dung lượng.
 
-**Nhận dạng chữ (OCR)** cho bản scan và ảnh chụp: Tesseract (nhanh, cho bản scan sạch), RapidOCR (cho ảnh chụp, scan xấu), hoặc Gemini. Đọc được tiếng Việt, Anh, Trung (giản thể, phồn thể), Nhật, Hàn; tìm kiếm chữ Trung–Nhật–Hàn trên bản đã OCR không bị vướng dấu cách hay ngắt dòng giả.
+**Nhận dạng chữ (OCR)** cho bản scan và ảnh chụp: Tesseract (nhanh, cho bản scan sạch), RapidOCR (cho ảnh chụp, scan xấu), hoặc Gemini. Đọc được tiếng Việt, Anh, Trung (giản thể, phồn thể), Nhật, Hàn; tìm kiếm chữ Trung–Nhật–Hàn trên bản đã OCR không bị vướng dấu cách hay ngắt dòng giả. **Soát lỗi chữ OCR**: tìm chữ đọc sai (mất dấu, đọc nhầm, dính chữ), tự đọc lại chỗ đó cho nét hơn, gợi ý sửa theo chính tả tiếng Việt và các chữ khác trong tài liệu, hộp soát lỗi để sửa tay (nhớ cho lần sau), hoặc nhờ Gemini sửa theo ngữ cảnh.
 
 **Dịch tài liệu** sang ngôn ngữ khác, giữ nguyên bố cục, công thức toán / hoá học:
 - Google Translate (miễn phí, không cần key), Gemini (cần API key, có gói miễn phí), hoặc AI theo chuẩn OpenAI (OpenAI, OpenRouter, Ollama chạy ngay trên máy).

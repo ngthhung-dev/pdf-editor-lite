@@ -153,24 +153,52 @@ def _lines(page, ocr: bool = False) -> list:
     ocr: trang bản scan đã OCR, lấy cả lớp chữ ẩn (chữ nhìn thấy nằm trong ảnh)."""
     out = []
     d = tools.text_dict(page)
+    rows = []
     for b in d.get("blocks", []):
         for ln in b.get("lines", []):
             dx, dy = ln.get("dir", (1, 0))
             if abs(dy) > 0.01 or dx < 0:
                 continue
-            spans = [s for s in ln.get("spans", []) if s["text"].strip() and (ocr or s.get("alpha", 255) > 0)]
-            # khoảng trống lớn giữa hai mẩu chữ (cột, ô của bảng): tách thành khung riêng để mỗi phần đứng đúng chỗ
-            groups: list[list] = []
-            for sp in spans:
-                if groups and pymupdf.Rect(sp["bbox"]).x0 - pymupdf.Rect(groups[-1][-1]["bbox"]).x1 <= 1.2 * sp["size"]:
-                    groups[-1].append(sp)
-                else:
-                    groups.append([sp])
-            for g in groups:
-                r = pymupdf.Rect(g[0]["bbox"])
-                for sp in g[1:]:
-                    r |= pymupdf.Rect(sp["bbox"])
-                out.append((r, g))
+            rows.append([s for s in ln.get("spans", []) if s["text"].strip() and (ocr or s.get("alpha", 255) > 0)])
+    if ocr:
+        # bản scan: chữ đã soát lỗi (ghi sau, nằm khối riêng) nhập lại vào dòng OCR cùng đường chân chữ ngay bên cạnh
+        rows = [r for r in rows if r]
+        for r in sorted(rows, key=len):
+            if not r or len(r) > 3:
+                continue
+            rb = pymupdf.Rect(r[0]["bbox"])
+            for sp in r[1:]:
+                rb |= pymupdf.Rect(sp["bbox"])
+            sz = max(sp["size"] for sp in r)
+            best, gap = None, None
+            for q in rows:
+                if q is r or not q or len(q) < len(r):
+                    continue
+                if abs(q[0]["origin"][1] - r[0]["origin"][1]) > 0.25 * max(sz, q[0]["size"]):
+                    continue
+                if any(min(rb.x1, s2["bbox"][2]) - max(rb.x0, s2["bbox"][0]) > 1 for s2 in q):
+                    continue
+                g = min(min(abs(rb.x0 - s2["bbox"][2]), abs(s2["bbox"][0] - rb.x1)) for s2 in q)
+                if g <= 2 * sz and (gap is None or g < gap):
+                    best, gap = q, g
+            if best is not None:
+                best.extend(r)
+                best.sort(key=lambda s2: s2["bbox"][0])
+                r.clear()
+        rows = [r for r in rows if r]
+    for spans in rows:
+        # khoảng trống lớn giữa hai mẩu chữ (cột, ô của bảng): tách thành khung riêng để mỗi phần đứng đúng chỗ
+        groups: list[list] = []
+        for sp in spans:
+            if groups and pymupdf.Rect(sp["bbox"]).x0 - pymupdf.Rect(groups[-1][-1]["bbox"]).x1 <= 1.2 * sp["size"]:
+                groups[-1].append(sp)
+            else:
+                groups.append([sp])
+        for g in groups:
+            r = pymupdf.Rect(g[0]["bbox"])
+            for sp in g[1:]:
+                r |= pymupdf.Rect(sp["bbox"])
+            out.append((r, g))
     return out
 
 

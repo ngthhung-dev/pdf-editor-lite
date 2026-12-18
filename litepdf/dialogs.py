@@ -3071,6 +3071,19 @@ class OcrDialog(QDialog):
         self.only = QCheckBox("Chỉ nhận dạng các trang chưa có chữ (trang đã chọn được chữ thì giữ nguyên)")
         self.only.setChecked(saved.get("only_scans", True))
         fl.addRow("", self.only)
+        # soát lỗi chữ sau khi nhận dạng (chữ mờ đọc sai, mất dấu)
+        self.fix_reread = QCheckBox("Tự đọc lại các chữ nghi sai (phóng to, làm nét rồi đọc lại; chạy trên máy)")
+        self.fix_reread.setChecked(True)
+        self.fix_review = QCheckBox("Mở hộp soát lỗi để xem và sửa tay các chữ còn nghi sai")
+        self.fix_review.setChecked(True)
+        self.fix_gemini = QCheckBox("Nhờ Gemini sửa chính tả theo ngữ cảnh (GỬI ảnh trang và chữ lên mạng)")
+        self.fix_gemini.setChecked(False)
+        self.fix_gemini.setEnabled(bool(cfg.get("gemini_key")))
+        if not cfg.get("gemini_key"):
+            self.fix_gemini.setToolTip("Cần API key của Gemini (Chuyển đổi → Dịch tài liệu → ô API key).")
+        fl.addRow("Soát lỗi chữ:", self.fix_reread)
+        fl.addRow("", self.fix_review)
+        fl.addRow("", self.fix_gemini)
         lay.addLayout(fl)
         self.note = QLabel()
         self.note.setWordWrap(True)
@@ -3097,7 +3110,7 @@ class OcrDialog(QDialog):
             want = next((k for k in ("rapid", "gemini") if have[k]), want)
         self.engine.setCurrentIndex(max(0, self.engine.findData(want)))
         self._engine_changed()
-        fit_dialog(self, 600, 330)
+        fit_dialog(self, 640, 430)
         center_on_parent(self)
 
     def _engine_changed(self, *_):
@@ -3159,8 +3172,182 @@ class OcrDialog(QDialog):
 
     def options(self) -> dict:
         return {"engine": self.engine.currentData(), "lang": self.lang.currentData(), "dpi": self.dpi.value(),
-                "only_scans": self.only.isChecked()}
+                "only_scans": self.only.isChecked(), "fix_reread": self.fix_reread.isChecked(),
+                "fix_review": self.fix_review.isChecked(),
+                "fix_gemini": self.fix_gemini.isChecked() and self.fix_gemini.isEnabled()}
 
     def accept(self):
         self.cfg["ocr"] = self.options()
         super().accept()
+
+
+class OcrFixOptions(QDialog):
+    """Soát lỗi chữ OCR cho tài liệu đã nhận dạng (Chuyển đổi → Soát lỗi chữ OCR…)."""
+
+    def __init__(self, parent, cfg, langs: list):
+        super().__init__(parent)
+        self.setWindowTitle("Soát lỗi chữ OCR")
+        lay = QVBoxLayout(self)
+        info = QLabel("Tìm các chữ nhận dạng (OCR) nghi sai: mất dấu (“DIEU”, “dat”), đọc nhầm (“thita”), dính chữ "
+                      "(“ởvà”), ký tự rác. Chỉ sửa lớp chữ ẩn, hình bản scan giữ nguyên.")
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        fl = QFormLayout()
+        self.lang = QComboBox()
+        from . import ocr
+        for key, name in ocr.tess_choices(langs):
+            self.lang.addItem(name, key)
+        i = self.lang.findData("vie+eng")
+        self.lang.setCurrentIndex(max(0, i))
+        fl.addRow("Ngôn ngữ đọc lại:", self.lang)
+        self.fix_reread = QCheckBox("Tự đọc lại các chữ nghi sai (chạy trên máy)")
+        self.fix_reread.setChecked(bool(langs))
+        self.fix_reread.setEnabled(bool(langs))
+        self.fix_review = QCheckBox("Mở hộp soát lỗi để xem và sửa tay")
+        self.fix_review.setChecked(True)
+        self.fix_gemini = QCheckBox("Nhờ Gemini sửa chính tả theo ngữ cảnh (GỬI ảnh trang và chữ lên mạng)")
+        self.fix_gemini.setEnabled(bool(cfg.get("gemini_key")))
+        fl.addRow("", self.fix_reread)
+        fl.addRow("", self.fix_review)
+        fl.addRow("", self.fix_gemini)
+        lay.addLayout(fl)
+        note = QLabel("Gemini: ở gói miễn phí Google có thể dùng nội dung gửi lên; đừng dùng cho tài liệu mật.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#5f6368")
+        lay.addWidget(note)
+        bb = QDialogButtonBox()
+        bb.addButton("Soát lỗi", QDialogButtonBox.AcceptRole)
+        bb.addButton("Huỷ", QDialogButtonBox.RejectRole)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        fit_dialog(self, 560, 280)
+        center_on_parent(self)
+
+    def options(self) -> dict:
+        return {"lang": self.lang.currentData() or "vie+eng", "fix_reread": self.fix_reread.isChecked(),
+                "fix_review": self.fix_review.isChecked(),
+                "fix_gemini": self.fix_gemini.isChecked() and self.fix_gemini.isEnabled()}
+
+
+class OcrReviewDialog(QDialog):
+    """Hộp soát lỗi chữ OCR: mỗi dòng một chữ nghi sai, kèm ảnh cắt từ bản scan, chữ OCR đọc được và ô sửa (có gợi ý).
+    Chữ app đã tự sửa được tích sẵn (bỏ tích để giữ chữ cũ). Các chữ sửa tay được nhớ để lần sau tự sửa."""
+
+    def __init__(self, parent, doc, words: list):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QHeaderView, QTableWidget, QTableWidgetItem
+        self.words = words
+        self.setWindowTitle(f"Soát lỗi chữ OCR – {len(words)} chữ nghi sai")
+        lay = QVBoxLayout(self)
+        auto = sum(1 for w in words if w.fix is not None)
+        info = QLabel(f"App đã tự sửa {auto} chữ (đã tích sẵn, bỏ tích nếu sửa sai). Các chữ còn lại: so với ảnh bên trái, "
+                      "chọn gợi ý hoặc gõ chữ đúng vào cột “Sửa thành” rồi tích “Sửa”. Để trống ô sửa = xoá chữ đó "
+                      "(chữ rác đọc từ chữ ký, hoa văn).")
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        self.table = QTableWidget(len(words), 5)
+        self.table.setHorizontalHeaderLabels(["Sửa", "Ảnh trên bản scan", "OCR đọc", "Sửa thành", "Cách sửa"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.boxes, self.checks = [], []
+        for r, w in enumerate(words):
+            chk = QTableWidgetItem()
+            chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            chk.setCheckState(Qt.Checked if w.fix is not None else Qt.Unchecked)
+            self.table.setItem(r, 0, chk)
+            self.checks.append(chk)
+            lab = QLabel()
+            lab.setPixmap(self._crop(doc, w))
+            lab.setAlignment(Qt.AlignCenter)
+            lab.setToolTip(f"Trang {w.page + 1}")
+            self.table.setCellWidget(r, 1, lab)
+            it = QTableWidgetItem(w.text)
+            it.setFlags(Qt.ItemIsEnabled)
+            self.table.setItem(r, 2, it)
+            cb = QComboBox()
+            cb.setEditable(True)
+            first = w.fix if w.fix is not None else None
+            items = ([first] if first else []) + [c for c in w.cands if c != first]
+            for c in items:
+                cb.addItem(c)
+            if not items:
+                cb.addItem(w.text)
+            cb.setCurrentIndex(0)
+            cb.currentTextChanged.connect(lambda _t, row=r: self._edited(row))
+            cb.editTextChanged.connect(lambda _t, row=r: self._edited(row))
+            self.table.setCellWidget(r, 3, cb)
+            self.boxes.append(cb)
+            how = QTableWidgetItem(("Tự sửa: " + w.auto) if w.fix is not None else f"Trang {w.page + 1}")
+            how.setFlags(Qt.ItemIsEnabled)
+            self.table.setItem(r, 4, how)
+            self.table.setRowHeight(r, max(34, lab.pixmap().height() + 8))
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(3, QHeaderView.Stretch)
+        hh.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        self.remember = QCheckBox("Nhớ các chữ đã sửa tay để lần sau tự sửa")
+        self.remember.setChecked(True)
+        row.addWidget(self.remember)
+        b_all = QPushButton("Tích tất cả")
+        b_all.clicked.connect(lambda: [c.setCheckState(Qt.Checked) for c in self.checks])
+        b_none = QPushButton("Bỏ tích tất cả")
+        b_none.clicked.connect(lambda: [c.setCheckState(Qt.Unchecked) for c in self.checks])
+        row.addWidget(b_all)
+        row.addWidget(b_none)
+        row.addStretch(1)
+        bb = QDialogButtonBox()
+        bb.addButton("Áp dụng", QDialogButtonBox.AcceptRole)
+        bb.addButton("Bỏ qua", QDialogButtonBox.RejectRole)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        row.addWidget(bb)
+        lay.addLayout(row)
+        fit_dialog(self, 900, 620)
+        center_on_parent(self)
+
+    @staticmethod
+    def _crop(doc, w) -> QPixmap:
+        r = w.rect
+        h = max(4.0, r.height)
+        clip = pymupdf.Rect(r.x0 - 2.5 * h, r.y0 - 0.4 * h, r.x1 + 2.5 * h, r.y1 + 0.4 * h) & doc[w.page].rect
+        z = min(3.0, max(1.2, 28.0 / h))
+        try:
+            pix = doc[w.page].get_pixmap(matrix=pymupdf.Matrix(z, z), clip=clip, alpha=False)
+            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+            pm = QPixmap.fromImage(img)
+            p = QPainter(pm)                      # khung đỏ quanh chữ đang soát
+            p.setPen(QPen(QColor(220, 40, 40), 2))
+            p.drawRect(int((r.x0 - clip.x0) * z) - 1, int((r.y0 - clip.y0) * z) - 1, int(r.width * z) + 2,
+                       int(r.height * z) + 2)
+            p.end()
+            if pm.width() > 420:
+                pm = pm.scaledToWidth(420, Qt.SmoothTransformation)
+            return pm
+        except Exception:
+            return QPixmap(8, 8)
+
+    def _edited(self, row: int):
+        self.checks[row].setCheckState(Qt.Checked)
+
+    def result_words(self) -> tuple[list, dict]:
+        """(các từ có .fix đã chốt, {chữ sai: chữ đúng} để nhớ)."""
+        from . import ocrfix as F
+        learned = {}
+        for w, chk, cb in zip(self.words, self.checks, self.boxes):
+            if chk.checkState() != Qt.Checked:
+                w.fix = None
+                continue
+            new = " ".join(cb.currentText().split())
+            manual = w.fix is None or new != w.fix
+            w.fix = new
+            if manual and new and new != w.text and self.remember.isChecked():
+                _a, core, _b = F._split_core(w.text)
+                _a2, core2, _b2 = F._split_core(new)
+                if core and core2 and len(core) >= 2:
+                    learned[core.lower()] = core2.lower()
+        return [w for w in self.words if w.fix is not None], learned
