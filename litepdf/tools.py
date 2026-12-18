@@ -3131,7 +3131,77 @@ def ocr_line_text(spans: list) -> str:
             out += " "
         out += t
         prev = s["bbox"][2]
-    return out
+    return vi_fix_spaces(out)
+
+
+# ---- tách các tiếng tiếng Việt bị dính (OCR hay bỏ mất dấu cách sau chữ có dấu: "Tựdo", "chủsởhữu", "ThủĐức")
+_VI_INIT = {"", "b", "c", "ch", "d", "đ", "g", "gh", "gi", "h", "k", "kh", "l", "m", "n", "ng", "ngh", "nh", "p", "ph",
+            "qu", "r", "s", "t", "th", "tr", "v", "x"}
+_VI_FINAL = ("", "c", "ch", "m", "n", "ng", "nh", "p", "t")
+_VI_TONES = {"\u0300", "\u0301", "\u0303", "\u0309", "\u0323"}
+
+
+def _vi_base(ch: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", ch) if not unicodedata.combining(c))
+
+
+def _vi_vowel(ch: str) -> bool:
+    return _vi_base(ch) in ("a", "e", "i", "o", "u", "y")
+
+
+def _vi_syllable(s: str) -> bool:
+    """s (chữ thường) có phải đúng một tiếng tiếng Việt: phụ âm đầu + 1–3 nguyên âm (tối đa một dấu thanh) + âm cuối."""
+    for ini in sorted(_VI_INIT, key=len, reverse=True):
+        if not s.startswith(ini):
+            continue
+        rest = s[len(ini):]
+        j = 0
+        while j < len(rest) and _vi_vowel(rest[j]):
+            j += 1
+        if not 1 <= j <= 3 or rest[j:] not in _VI_FINAL:
+            continue
+        tones = sum(1 for c in unicodedata.normalize("NFD", rest[:j]) if c in _VI_TONES)
+        if tones <= 1:
+            return True
+    return False
+
+
+def _vi_split_token(tok: str) -> str:
+    low = tok.lower()
+    if len(low) < 4 or _vi_syllable(low):
+        return tok
+    n = len(low)
+    # ít tiếng nhất; bằng nhau thì tiếng trước ngắn hơn (âm cuối ngắn, phụ âm đầu tiếng sau dài): "CHỦNGHĨA" → "CHỦ NGHĨA"
+    best: list = [None] * (n + 1)
+    best[n] = []
+    for i in range(n - 1, -1, -1):
+        for j in range(i + 1, min(n, i + 8) + 1):
+            if best[j] is not None and _vi_syllable(low[i:j]) and (best[i] is None or len(best[j]) + 1 < len(best[i])):
+                best[i] = [j] + best[j]
+    cuts = best[0]
+    if not cuts or len(cuts) < 2:
+        return tok
+    out, a = [], 0
+    for b in cuts:
+        out.append(tok[a:b])
+        a = b
+    return " ".join(out)
+
+
+def vi_fix_spaces(text: str) -> str:
+    """Chèn dấu cách OCR bỏ sót giữa hai tiếng tiếng Việt. Chỉ đụng tới cụm chữ có chữ cái tiếng Việt (có dấu hoặc đ),
+    không phải là một tiếng hợp lệ nhưng tách được thành các tiếng hợp lệ; chữ tiếng Anh, số, ký hiệu giữ nguyên."""
+    text = unicodedata.normalize("NFC", text)
+
+    def fix(m):
+        tok = m.group(0)
+        if all(ord(c) < 128 for c in tok):
+            return tok
+        # chữ thường liền chữ hoa: "ThủĐức", "NghệOản"
+        tok = "".join(" " + c if k and c.isupper() and tok[k - 1].islower() else c for k, c in enumerate(tok))
+        return " ".join(_vi_split_token(t) for t in tok.split(" "))
+
+    return re.sub(r"[^\W\d_]+", fix, text)
 
 
 def ocr_words(page) -> list:

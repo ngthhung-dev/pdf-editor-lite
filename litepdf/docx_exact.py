@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import re
+import statistics
 import unicodedata
 from xml.sax.saxutils import escape
 
@@ -173,6 +174,144 @@ def _lines(page, ocr: bool = False) -> list:
     return out
 
 
+# ------------------------------------------------------------------ bản scan đã OCR
+OCR_FONT = "Times New Roman"       # văn bản tiếng Việt (hành chính, hợp đồng) gần như luôn dùng Times New Roman
+_JUNK = set("®©{}|~^¦¬<>")
+
+
+def _ocr_text_ok(text: str) -> bool:
+    """Dòng OCR có phải chữ thật không (bỏ các dòng rác OCR đọc nhầm từ hoa văn, nét kẻ, chữ ký: "6® 5® 6®", "-")."""
+    t = "".join(text.split())
+    al = sum(ch.isalnum() for ch in t)
+    if al < 2 or al / len(t) < 0.6:
+        return False
+    return not (any(ch in _JUNK for ch in t) and al / len(t) < 0.85)
+
+
+def _ocr_word_ok(word: str) -> bool:
+    """Một từ OCR có phải chữ thật không (từ một ký tự như "A", "9", "ở" vẫn là chữ thật)."""
+    t = word.strip()
+    al = sum(ch.isalnum() for ch in t)
+    return bool(al) and not any(ch in _JUNK for ch in t) and al / len(t) >= 0.5
+
+
+def _stroke_reader(page, dpi: int = 150):
+    """Hàm đo độ dày nét chữ trung bình (điểm ảnh) trong một khung trên ảnh trang: chữ đậm có nét dày hơn hẳn."""
+    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
+    k, W, H, st = dpi / 72, pix.width, pix.height, pix.stride
+    try:
+        import numpy as np
+        arr = np.frombuffer(pix.samples, np.uint8).reshape(H, st)[:, :W]
+    except Exception:
+        arr = None
+    buf = pix.samples
+
+    def stroke(r) -> float:
+        x0, y0 = max(0, int(r.x0 * k)), max(0, int(r.y0 * k))
+        x1, y1 = min(W, int(r.x1 * k) + 1), min(H, int(r.y1 * k) + 1)
+        if x1 - x0 < 2 or y1 - y0 < 2:
+            return 0.0
+        if arr is not None:
+            on = arr[y0:y1, x0:x1] < 140
+            dark = int(on.sum())
+            runs = int(on[:, 0].sum()) + int((on[:, 1:] & ~on[:, :-1]).sum())
+        else:
+            dark = runs = 0
+            for y in range(y0, y1):
+                prev = False
+                for v in buf[y * st + x0: y * st + x1]:
+                    cur = v < 140
+                    if cur:
+                        dark += 1
+                        runs += not prev
+                    prev = cur
+        return dark / runs if runs else 0.0
+
+    return stroke
+
+
+def _ocr_lines(page, lines: list) -> list:
+    """Chuẩn bị các dòng chữ OCR để đặt vào Word cho gọn và đều:
+    - bỏ dòng rác và dòng OCR đọc trùng (chồng lên nhau), các chỗ đó giữ nguyên trên ảnh nền;
+    - chèn dấu cách OCR bỏ sót giữa hai tiếng ("Tựdo" → "Tự do");
+    - cỡ chữ: thân bài dùng chung một cỡ (đo theo bề rộng dòng), tiêu đề to hơn hẳn thì giữ cỡ riêng;
+    - chữ đậm: đo độ dày nét chữ trên ảnh scan.
+    Trả về [(khung, [span...], [(chữ, đậm)...], cỡ chữ)]."""
+    kept = []
+    for _r, spans in lines:
+        # từ rác (chữ viết tay, con dấu, hoa văn OCR đọc nhầm) giữ lại trên ảnh nền: tách dòng thành các đoạn chữ thật
+        parts, cur = [], []
+        for s in spans:
+            if not s["text"].strip():
+                continue
+            if _ocr_word_ok(s["text"]) or all(ch in ",.:;)(-–—/" for ch in s["text"].strip()):
+                cur.append(s)
+            elif cur:
+                parts.append(cur)
+                cur = []
+        if cur:
+            parts.append(cur)
+        for words in parts:
+            if not _ocr_text_ok(" ".join(s["text"] for s in words)):
+                continue
+            r = pymupdf.Rect(words[0]["bbox"])
+            for s in words[1:]:
+                r |= pymupdf.Rect(s["bbox"])
+            if any((r & q).get_area() > 0.5 * min(r.get_area(), q.get_area()) for q, *_ in kept):
+                continue                         # OCR đọc trùng một dòng hai lần: giữ lần đầu
+            kept.append((r, words))
+    if not kept:
+        return []
+    stroke = _stroke_reader(page)
+    mf = _metric_font(OCR_FONT, False, False)
+    info = []
+    for r, words in kept:
+        texts = [tools.vi_fix_spaces(" ".join(s["text"].split())) for s in words]
+        sw = [stroke(pymupdf.Rect(s["bbox"])) for s in words]
+        text = " ".join(texts)
+        fit = r.width / max(0.1, _text_width(mf, text, 1.0))
+        tess = statistics.median(s["size"] for s in words)
+        info.append({"texts": texts, "sw": sw, "fit": fit, "tess": tess, "len": len(text)})
+    # cỡ chữ thân bài: theo các dòng dài (bề rộng đo được đáng tin)
+    longs = [d["fit"] for d in info if d["len"] >= 20] or [d["fit"] for d in info]
+    body = statistics.median(longs)
+    tess_med = statistics.median(d["tess"] for d in info)
+    letters = [w for d in info for w, t in zip(d["sw"], d["texts"]) if w and sum(c.isalpha() for c in t) >= 2]
+    med_sw = statistics.median(letters) if letters else 0.0
+    out = []
+    for (r, words), d in zip(kept, info):
+        if d["len"] >= 12:
+            size = body if 0.8 * body <= d["fit"] <= 1.25 * body else d["fit"]
+        else:              # dòng ngắn: bề rộng không đủ tin, chỉ tiêu đề to hẳn mới giữ cỡ riêng
+            size = d["fit"] if d["tess"] > 1.35 * tess_med and d["fit"] > body else body
+        size = max(4.0, min(round(size * 2) / 2, 72.0))
+        # chỉ xét từ có chữ cái (dãy số nét dày hơn chữ thường, dễ bị nhầm là chữ đậm)
+        ws = [w for w, t in zip(d["sw"], d["texts"]) if w and sum(c.isalpha() for c in t) >= 2]
+        line_bold = bool(med_sw and ws and statistics.median(ws) > 1.15 * med_sw)
+        styled = []
+        for t, w in zip(d["texts"], d["sw"]):
+            b = line_bold or bool(med_sw and w > 1.35 * med_sw and sum(c.isalpha() for c in t) >= 2)
+            styled.append((t, b))
+        out.append((r, words, styled, size))
+    return out
+
+
+def _ocr_runs(styled: list, size: float, width: float, s: float) -> str:
+    """Một dòng chữ OCR thành các đoạn chữ Word: cùng phông, cùng cỡ; gộp các từ liền nhau cùng kiểu (đậm / thường);
+    cả dòng giãn cùng một tỉ lệ cho vừa đúng bề rộng dòng trên bản scan."""
+    groups: list[list] = []
+    for t, b in styled:
+        if groups and groups[-1][1] == b:
+            groups[-1][0] += " " + t
+        else:
+            groups.append([(" " if groups else "") + t, b])
+    hp = max(2, int(round(size * s * 2)))
+    have = sum(_text_width(_metric_font(OCR_FONT, b, False), t, hp / 2) for t, b in groups)
+    k = width * s / have if have > 1 else 1.0
+    scale = 100 if abs(k - 1) <= 0.03 else int(round(max(0.6, min(1.6, k)) * 100))
+    return "".join(_run_xml(t, OCR_FONT, hp, b, False, "000000", scale) for t, b in groups)
+
+
 def _background(doc, pno: int, lines: list, dpi: int, ocr: bool = False) -> tuple[bytes, str]:
     """Ảnh trang không có những dòng chữ sẽ đặt lại thành khung chữ.
     ocr: bản scan đã OCR, chữ nhìn thấy nằm trong ảnh: tô trắng chỗ các dòng chữ trên ảnh nền để Word chỉ còn chữ thật
@@ -222,6 +361,9 @@ def convert(doc, out: str, dpi: int = 200, progress=None, boxes: str = "wps") ->
         rot = page.rotation
         ocr = rot == 0 and tools.is_ocr_page(page)     # bản scan đã OCR: dùng lớp chữ ẩn làm chữ thật trong Word
         lines = _lines(page, ocr) if rot == 0 else []  # trang bị xoay: giữ cả trang thành ảnh cho chắc đúng
+        ocr_items = _ocr_lines(page, lines) if ocr else []
+        if ocr:                                        # chỉ các dòng chữ thật mới tô trắng trên ảnh nền
+            lines = [(r, words) for r, words, _st, _sz in ocr_items]
         W, H = page.rect.width, page.rect.height
         s = min(1.0, WORD_MAX / max(W, H))
         sec = wd.sections[0] if pno == 0 else wd.add_section(WD_SECTION.NEW_PAGE)
@@ -237,7 +379,18 @@ def convert(doc, out: str, dpi: int = 200, progress=None, boxes: str = "wps") ->
         z = 1
         para._p.append(parse_xml(_anchor(oid, 0, 0, W * s, H * s, z, True, _picture(oid, rid, W * s, H * s))))
         oid += 1
-        for r, spans in lines:
+        for r, _words, styled, size in ocr_items:
+            z += 1
+            line_h = max(r.height * s, 1.0)
+            bw = r.width * s * 1.15 + 4
+            runs = _ocr_runs(styled, size, r.width, s)
+            if boxes == "vml":
+                para._p.append(parse_xml(_vml_textbox(oid, r.x0 * s, r.y0 * s, bw, line_h, z, runs, line_h)))
+            else:
+                para._p.append(parse_xml(_anchor(oid, r.x0 * s, r.y0 * s, bw, line_h, z, False,
+                                                 _textbox(runs, line_h, bw))))
+            oid += 1
+        for r, spans in ([] if ocr else lines):
             # từng mẩu chữ: (chữ, kiểu chữ, độ giãn) + khoảng trống phải có trước nó (điểm) để mẩu đó bắt đầu đúng chỗ
             pieces = []
             prev = None
