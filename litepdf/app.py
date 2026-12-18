@@ -40,6 +40,7 @@ CONTACT_EMAIL = "ngthhung.dev@gmail.com"
 CONTACT_PHONE = "0968 799 365"
 COPYRIGHT = "Copyright © 2026 ngthhung"
 DEFAULT_SIZE = (1100, 720)  # kích thước cửa sổ khi mở app
+LOADING_MIN_BYTES = 1_500_000      # PDF lớn hơn cỡ này mới hiện bảng "Đang mở…" (file nhỏ mở gần như tức thì)
 OPEN_FILTER = ("Tất cả file hỗ trợ (*.pdf *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp *.doc *.docx *.xls "
                "*.xlsx *.ppt *.pptx *.odt *.ods *.odp *.rtf *.txt *.html *.htm *.epub *.xps *.svg *.vsdx *.vsdm *.vsd *.vdx);;"
                "PDF (*.pdf);;Ảnh (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp);;"
@@ -1054,6 +1055,32 @@ class MainWindow(QMainWindow):
     def done(self):
         while QApplication.overrideCursor():
             QApplication.restoreOverrideCursor()
+        self.loading_end()
+
+    def loading(self, text: str):
+        """Hiện bảng "Đang mở…" giữa cửa sổ trong lúc làm việc lâu (đóng bằng loading_end hoặc done)."""
+        ext = getattr(self, "_ext_card", None)          # bảng chờ lúc khởi động còn đang hiện: dùng luôn bảng đó
+        if ext is not None:
+            ext.set_text(text)
+            if not ext.isVisible():
+                ext.show_now()
+            return
+        from .loading import LoadingCard
+        card = getattr(self, "_card", None)
+        if card is None:
+            card = self._card = LoadingCard(APP_NAME, text, self)
+            card.show_now()
+        else:
+            card.set_text(text)
+
+    def loading_end(self):
+        ext = getattr(self, "_ext_card", None)
+        if ext is not None:             # ẩn bảng chờ khởi động để hộp hỏi mật khẩu / báo lỗi không bị che
+            ext.hide()
+        card = getattr(self, "_card", None)
+        if card is not None:
+            self._card = None
+            card.finish()
 
     def progress(self, title: str):
         dlg = QProgressDialog(title, None, 0, 100, self)
@@ -1818,6 +1845,15 @@ class MainWindow(QMainWindow):
         self.cfg["last_dir"] = os.path.dirname(path)
         ext = Path(path).suffix.lower()
         self.busy()
+        name = os.path.basename(path)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0
+        if ext != ".pdf":
+            self.loading(f"Đang chuyển {name} sang PDF…")
+        elif size > LOADING_MIN_BYTES:        # file nhỏ mở gần như tức thì: không hiện bảng cho khỏi nháy
+            self.loading(f"Đang mở {name}…")
         try:
             if ext == ".pdf":
                 data = Path(path).read_bytes()
@@ -1847,9 +1883,11 @@ class MainWindow(QMainWindow):
             self.done()
             self.error(f"Không mở được file:\n{type(e).__name__}: {e}")
             return None
-        self.done()
         model.has_sig = b"/ByteRange" in data
-        t = self.add_tab(model)
+        try:
+            t = self.add_tab(model)         # dựng tab, vẽ trang đầu: bảng chờ vẫn hiện tới khi xong
+        finally:
+            self.done()
         if ext == ".pdf":
             rec = [p for p in self.cfg.get("recent", []) if p != path]
             self.cfg["recent"] = [path] + rec[:11]
@@ -3608,7 +3646,13 @@ def start(app, files: list[str], lock, splash=None, background: bool = False) ->
     if not background:
         win.show()
     if splash is not None:
-        splash.finish(win)
+        if files:           # còn mở file: giữ bảng chờ tới khi file mở xong (open_files bên dưới)
+            win._ext_card = splash
+            splash.raise_()
+            splash.paint_now()
+        else:
+            splash.finish(win)
+            splash = None
     launch.mark("window")
     try:
         listen_for_files(win)
@@ -3631,8 +3675,16 @@ def start(app, files: list[str], lock, splash=None, background: bool = False) ->
     probe = os.environ.get("LITEPDF_STARTUP_PROBE")
 
     def open_files():          # mở file sau khi cửa sổ đã vẽ xong: người dùng thấy app lên ngay
-        for a in files:
-            win.open_path(a)
+        try:
+            for i, a in enumerate(files):
+                if splash is not None:
+                    splash.set_text(f"Đang mở {os.path.basename(a)}…"
+                                    + (f" ({i + 1}/{len(files)})" if len(files) > 1 else ""))
+                win.open_path(a)
+        finally:
+            win._ext_card = None
+            if splash is not None:
+                splash.finish(win)
         launch.mark("file")
 
         def painted():

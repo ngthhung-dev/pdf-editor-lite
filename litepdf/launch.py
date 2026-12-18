@@ -121,7 +121,19 @@ def main(argv: list[str]) -> int:
     except Exception:
         pass
     mark("lock")
-    splash = None       # không hiện khung chờ "Đang khởi động": cửa sổ chính hiện thẳng khi đã sẵn sàng
+    splash = None
+    if not background:      # bảng chờ hiện ngay, trong lúc nạp phần nặng (PyMuPDF, hộp thoại…) và dựng cửa sổ chính
+        try:
+            from .loading import LoadingCard
+            if files:
+                text = "Đang mở " + os.path.basename(files[0]) + (f" và {len(files) - 1} file khác" if len(files) > 1 else "") + "…"
+            else:
+                text = "Đang khởi động…"
+            splash = LoadingCard("PDF Editor Lite", text)
+            splash.show_now()
+        except Exception:
+            splash = None
+        mark("splash")
     from .app import start
     mark("import")
     return start(app, files, lock, splash, background)
