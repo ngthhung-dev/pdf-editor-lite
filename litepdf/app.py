@@ -3059,6 +3059,16 @@ class MainWindow(QMainWindow):
             _v.AUTO_OCR["lang"] = o["lang"]          # tự nhận dạng chữ khi chọn/tìm dùng cùng ngôn ngữ
         if o["engine"] == "tesseract" and not tools.tess_languages():
             return self._tesseract_help()
+        if o["engine"] != "gemini" and o["dpi"] > 600:
+            if QMessageBox.question(
+                    self, APP_NAME,
+                    f"Quét ở {o['dpi']} DPI: mỗi trang A4 khoảng {(o['dpi'] / 72) ** 2 * 595 * 842 / 1e6:.0f} triệu điểm ảnh, "
+                    "nhận dạng chậm hơn nhiều và tốn bộ nhớ.\n\n"
+                    "Lưu ý: DPI cao KHÔNG làm đọc đúng hơn. Tesseract đọc tốt nhất ở 300–400 DPI; quét quá cao chữ bị "
+                    "phóng to quá cỡ, tiếng Việt hay mất dấu hơn (thử trên một bản scan: 300 DPI đọc đúng "
+                    "“CỘNG HÒA”, 1200 DPI ra “CONG HOA”). DPI cao chỉ nên dùng cho chữ rất nhỏ (chú thích, "
+                    "chữ in li ti).\n\nVẫn chạy với độ phân giải này?") != QMessageBox.Yes:
+                return
         sample = range(min(doc.page_count, 30))
         with_text = sum(1 for i in sample if ocr.has_text(doc[i]))
         if o["only_scans"] and sample and with_text == doc.page_count:

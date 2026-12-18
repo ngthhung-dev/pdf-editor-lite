@@ -102,7 +102,14 @@ def add_text_layer(page, lines: list[tuple[tuple[float, float, float, float], st
     return n
 
 
+HIRES_DPI = 400          # Tesseract trên mức này: giữ ảnh gốc, chỉ đặt lớp chữ ẩn
+MAX_DPI = 1200
+MAX_PIXELS = 150e6       # trần điểm ảnh khi quét một trang (≈ A4 ở 1200 DPI): trang khổ lớn tự giảm DPI
+
+
 def _render(page, dpi: int):
+    r = page.rect
+    dpi = min(dpi, int(72 * (MAX_PIXELS / max(1.0, r.width * r.height)) ** 0.5))
     return page.get_pixmap(dpi=dpi, alpha=False)
 
 
@@ -446,7 +453,24 @@ def run(data: bytes, engine: str, opts: dict, progress=None, note=None, cancel=N
                         lines = tess_lines(pix, opts.get("lang", "eng"))
                     except Exception as e:
                         raise OcrError(f"OCR lỗi ở trang {i + 1}: {e}")
-                    n = add_text_layer(page, lines, 72.0 / dpi)
+                    n = add_text_layer(page, lines, page.rect.width / pix.width)
+                    out.insert_pdf(doc, from_page=i, to_page=i)
+                    stats["pages"] += 1
+                    stats["lines"] += n
+                    if not n:
+                        stats["empty"].append(i)
+                elif dpi > HIRES_DPI:
+                    # Quét độ phân giải cao: chỉ dùng ảnh nét để đọc chữ, rồi đặt lớp chữ ẩn lên trang gốc (giữ ảnh gốc).
+                    # Đổi cả trang thành ảnh ở 1200 DPI thì file nặng hàng chục MB mỗi trang.
+                    if page.rotation:
+                        page.remove_rotation()
+                        page = doc[i]
+                    pix = _render(page, dpi)
+                    try:
+                        lines = tess_lines(pix, opts.get("lang", "eng"))
+                    except Exception as e:
+                        raise OcrError(f"OCR lỗi ở trang {i + 1}: {e}")
+                    n = add_text_layer(page, lines, page.rect.width / pix.width)
                     out.insert_pdf(doc, from_page=i, to_page=i)
                     stats["pages"] += 1
                     stats["lines"] += n
@@ -487,7 +511,7 @@ def run(data: bytes, engine: str, opts: dict, progress=None, note=None, cancel=N
                     raise
                 except Exception as e:
                     raise OcrError(f"OCR lỗi ở trang {i + 1}: {str(e)[:300]}")
-                n = add_text_layer(page, lines, 72.0 / dpi)
+                n = add_text_layer(page, lines, page.rect.width / pix.width)
                 stats["pages"] += 1
                 stats["lines"] += n
                 stats["read"] = stats.get("read", 0) + len(lines)
