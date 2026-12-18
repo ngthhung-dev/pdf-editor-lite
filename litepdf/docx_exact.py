@@ -277,7 +277,7 @@ def _lines(page, ocr: bool = False) -> list:
         # bản scan: chữ đã soát lỗi (ghi sau, nằm khối riêng) nhập lại vào dòng OCR cùng đường chân chữ ngay bên cạnh
         rows = [r for r in rows if r]
         for r in sorted(rows, key=len):
-            if not r or len(r) > 3:
+            if not r:
                 continue
             rb = pymupdf.Rect(r[0]["bbox"])
             for sp in r[1:]:
