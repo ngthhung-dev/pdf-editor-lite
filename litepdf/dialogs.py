@@ -3040,14 +3040,17 @@ class ReviewDialog(QDialog):
 
 
 class OcrDialog(QDialog):
-    """Chọn bộ máy nhận dạng chữ: Tesseract, RapidOCR (trên máy) hoặc Gemini (trên mạng)."""
+    """Chọn bộ máy nhận dạng chữ: Tesseract, RapidOCR (trên máy) hoặc Gemini (trên mạng).
+    Mỗi lần mở đều chọn sẵn cấu hình khuyến nghị (đã thử trên bản scan tiếng Việt thật): Tesseract, Tiếng Việt +
+    Tiếng Anh, 300 DPI, chỉ các trang chưa có chữ."""
+    RECOMMENDED = {"engine": "tesseract", "lang": "vie+eng", "dpi": 300, "only_scans": True}
 
     def __init__(self, parent, cfg: Config, tess_langs: list[str], rapid_ok: bool, install_rapid=None):
         super().__init__(parent)
         from . import ocr
         self.cfg, self.tess_langs, self.rapid_ok, self.install_rapid = cfg, tess_langs, rapid_ok, install_rapid
         self.setWindowTitle("Nhận dạng chữ (OCR)")
-        saved = cfg.get("ocr", {})
+        saved = self.RECOMMENDED
         lay = QVBoxLayout(self)
         fl = QFormLayout()
         self.engine = QComboBox()
@@ -3090,8 +3093,8 @@ class OcrDialog(QDialog):
         self._rapid_langs = ocr.RAPID_LANGS
         self.engine.currentIndexChanged.connect(self._engine_changed)
         want = saved.get("engine") or "tesseract"
-        if not have.get(want):      # bộ máy đã chọn lần trước (hoặc mặc định) chưa dùng được: chọn sẵn bộ máy đang dùng được
-            want = next((k for k in ("gemini", "rapid", "tesseract") if have[k]), want)
+        if not have.get(want):      # Tesseract chưa dùng được: chọn bộ máy trên máy khác trước, Gemini (gửi ảnh lên mạng) sau cùng
+            want = next((k for k in ("rapid", "gemini") if have[k]), want)
         self.engine.setCurrentIndex(max(0, self.engine.findData(want)))
         self._engine_changed()
         fit_dialog(self, 600, 330)
@@ -3099,7 +3102,7 @@ class OcrDialog(QDialog):
 
     def _engine_changed(self, *_):
         kind = self.engine.currentData()
-        saved = self.cfg.get("ocr", {})
+        saved = self.RECOMMENDED
         self.lang.clear()
         self.lang.setEnabled(True)
         ok = True

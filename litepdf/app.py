@@ -2554,10 +2554,10 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- chuyển đổi
     def to_word(self, t):
         o = form_dialog(self, "PDF → Word", [
-            ("mode", "Cách chuyển", "choice", self.cfg.get("word_mode", "exact"), [
+            ("mode", "Cách chuyển", "choice", "exact", [          # mặc định khuyến nghị: giữ đúng bố cục, 300 DPI
                 ("exact", "Giữ đúng 100% bố cục (tờ rơi, hồ sơ, giấy tờ): chữ sửa được, hình và nền thành ảnh nền"),
                 ("flow", "Văn bản liền mạch (sách, báo cáo dài): dễ sửa và thêm bớt chữ, bố cục có thể lệch")]),
-            ("dpi", "Độ nét ảnh nền (DPI, chỉ dùng khi giữ đúng bố cục)", "int", 200, (100, 1200))],
+            ("dpi", "Độ nét ảnh nền (DPI, chỉ dùng khi giữ đúng bố cục)", "int", 300, (100, 1200))],
             ok_text="Chọn nơi lưu…")
         if o is None:
             return
