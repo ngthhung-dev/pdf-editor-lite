@@ -2581,6 +2581,7 @@ class MainWindow(QMainWindow):
             prog, cb = self.progress("Đang chuyển sang Word (giữ đúng bố cục)…")
             try:
                 docx_exact.convert(t.model.doc, out, o["dpi"], cb)
+                self._stamp(out)
             finally:
                 prog.close()
             self.msg(f"Đã xuất: {out}")
@@ -2593,6 +2594,7 @@ class MainWindow(QMainWindow):
         tmp = self._temp_pdf(t)
         try:
             tools.pdf_to_docx(tmp, out)
+            self._stamp(out)
         finally:
             os.unlink(tmp)
             self.done()
@@ -2603,13 +2605,24 @@ class MainWindow(QMainWindow):
                      "nên dùng “Giữ đúng 100% bố cục” để Word tự thu nhỏ cả trang cho vừa."
                      if any(max(p.rect.width, p.rect.height) > 1584 for p in t.model.doc) else ""))
 
+    @staticmethod
+    def _stamp(out: str) -> None:
+        """Thông tin file Word / Excel đã xuất: tác giả là người dùng app, chương trình là app (bỏ "python-docx"...)."""
+        try:
+            tools.office_props(out, AUTHOR, APP_NAME)
+        except Exception:
+            pass               # không ghi được thông tin thì file vẫn dùng được như thường
+
     def to_excel(self, t):
         out = self._out_path(t, "", ".xlsx", "Excel (*.xlsx)")
         if not out:
             return
         self.busy()
-        n = tools.pdf_to_xlsx(t.model.doc, out)
-        self.done()
+        try:
+            n = tools.pdf_to_xlsx(t.model.doc, out)
+            self._stamp(out)
+        finally:
+            self.done()
         self.info(f"Đã xuất: {out}\n" + (f"Tìm thấy {n} bảng." if n else
                                          "Không nhận ra bảng nào, nội dung được ghi theo từng dòng chữ."))
 
