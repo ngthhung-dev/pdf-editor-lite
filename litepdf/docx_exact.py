@@ -219,6 +219,10 @@ def _ink_reader(page, dpi: int = 150):
             dark = int(on.sum())
             runs = int(on[:, 0].sum()) + int((on[:, 1:] & ~on[:, :-1]).sum())
             chroma = float((hi - lo)[on].mean()) if dark else 0.0
+            # mực xanh nhạt (bút bi) phần lớn không đủ tối để tính là "mực": đếm thêm điểm có màu rõ
+            colored = int((((hi - lo) > 40) & (lo < 200)).sum())
+            if colored >= 8 and colored > 0.8 * dark:
+                chroma = max(chroma, 100.0)
         else:
             dark = runs = 0
             csum = 0
@@ -240,9 +244,11 @@ def _ink_reader(page, dpi: int = 150):
 
 
 def _vi_word_ok(word: str) -> bool:
-    """Từ có chữ cái tiếng Việt (có dấu) phải ghép được từ các tiếng hợp lệ; OCR đọc nhầm chữ viết tay hay ra "thrē"."""
+    """Từ có chữ cái tiếng Việt (có dấu) phải ghép được từ các tiếng hợp lệ; OCR đọc nhầm chữ viết tay hay ra "thrē".
+    Một chữ cái đứng riêng (đơn vị tiền "40.000.000đ", "Đ") không xét."""
     for tok in re.findall(r"[^\W\d_]+", tools.vi_fix_spaces(word)):
-        if any(ord(c) > 127 for c in tok) and not tools._vi_syllable(tok.lower()):
+        if len(tok) > 1 and not (tok.isupper() and len(tok) <= 4) and any(ord(c) > 127 for c in tok) \
+                and not tools._vi_syllable(tok.lower()):          # chữ viết tắt in hoa ("VNĐ", "TĐ") không xét
             return False
     return True
 
@@ -272,6 +278,12 @@ def _ocr_lines(page, lines: list) -> list:
             return True
         return not _vi_word_ok(s["text"])
 
+    for _r, spans in lines:
+        for s in spans:            # ký tự rác dính ở đầu / cuối từ ("{thang", "Bên|"): bỏ ký tự đó, giữ từ
+            t = s["text"]
+            u = t.strip().strip("".join(_JUNK))
+            if u and u != t.strip() and not any(ch in _JUNK for ch in u) and sum(c.isalpha() for c in u) >= 2:
+                s["text"] = u
     kept = []
     for _r, spans in lines:
         # từ rác (chữ viết tay, con dấu, hoa văn OCR đọc nhầm) giữ lại trên ảnh nền: tách dòng thành các đoạn chữ thật
@@ -288,8 +300,12 @@ def _ocr_lines(page, lines: list) -> list:
         if cur:
             parts.append(cur)
         for words in parts:
-            if not _ocr_text_ok(" ".join(s["text"] for s in words)):
+            text = " ".join(s["text"] for s in words)
+            if not _ocr_text_ok(text):
                 continue
+            w1 = text.strip()
+            if w1.isalpha() and len(w1) <= 3 and w1.islower() and not tools._vi_syllable(w1):
+                continue                         # mẩu lẻ OCR đọc từ nét viết tay ("uv"): giữ trên hình
             r = pymupdf.Rect(words[0]["bbox"])
             for s in words[1:]:
                 r |= pymupdf.Rect(s["bbox"])
@@ -378,6 +394,177 @@ def _background(doc, pno: int, lines: list, dpi: int, ocr: bool = False) -> tupl
     return pix.tobytes("jpeg", jpg_quality=90), "jpeg"
 
 
+def _components(mask) -> list:
+    """Các vùng liền nhau của mặt nạ (numpy bool 2 chiều): [(y0, x0, y1, x1, [(y, xa, xb)...])] (theo từng đoạn ngang)."""
+    import numpy as np
+    H, W = mask.shape
+    parent: list[int] = []
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    runs = []                      # (y, xa, xb)
+    prev: list[tuple[int, int, int]] = []
+    pad = np.zeros((H, W + 2), np.int8)
+    pad[:, 1:-1] = mask
+    d = np.diff(pad, axis=1)
+    for y in range(H):
+        st = np.flatnonzero(d[y] == 1)
+        en = np.flatnonzero(d[y] == -1)
+        cur = []
+        j = 0
+        for xa, xb in zip(st.tolist(), en.tolist()):
+            rid = len(runs)
+            runs.append((y, xa, xb))
+            parent.append(rid)
+            while j < len(prev) and prev[j][1] < xa:     # đoạn trên kết thúc trước đoạn này: bỏ qua (nối 4 hướng)
+                j += 1
+            k = j
+            while k < len(prev) and prev[k][0] < xb:
+                ra, rb = find(rid), find(prev[k][2])
+                if ra != rb:
+                    parent[ra] = rb
+                k += 1
+            cur.append((xa, xb, rid))
+        prev = cur
+    groups: dict[int, list] = {}
+    for rid, rn in enumerate(runs):
+        groups.setdefault(find(rid), []).append(rn)
+    out = []
+    for rs in groups.values():
+        out.append((min(r[0] for r in rs), min(r[1] for r in rs), max(r[0] for r in rs) + 1, max(r[2] for r in rs), rs))
+    return out
+
+
+def _ocr_pictures(page, spans_all: list, kept_ids: set, dpi: int) -> list:
+    """Bản scan đã OCR: phần mực KHÔNG thành chữ trong Word (chữ ký, chữ viết tay, con dấu, số / dấu OCR không đọc
+    được, đường kẻ...) tách thành từng hình nhỏ nền trong suốt, mỗi chữ / cụm nét một hình, đặt đúng chỗ.
+    Không còn ảnh nền cả trang: không còn vệt xám của bản scan, không còn mẩu chữ bị tô trắng dở. Đốm bụi nhỏ bỏ đi.
+    Trả về [(khung trên trang, ảnh PNG)]."""
+    import numpy as np
+    A = 100                                    # độ phân giải dò mực (1 điểm ảnh ≈ 0,72 pt)
+    k = A / 72
+    pix = page.get_pixmap(dpi=A, colorspace=pymupdf.csRGB, alpha=False)
+    H, W = pix.height, pix.width
+    arr = np.frombuffer(pix.samples, np.uint8).reshape(H, pix.stride)[:, :W * 3].reshape(H, W, 3).astype(np.int16)
+    lo, hi = arr.min(axis=2), arr.max(axis=2)
+    ink = (lo < 150) | (((hi - lo) > 30) & (lo < 225))      # mực đen + mực màu nhạt (bút bi xanh)
+    # mỗi điểm mực thuộc về từ OCR gần nhất (khung nới lên cho dấu thanh, xuống cho chân chữ); từ đó thành chữ trong
+    # Word thì điểm mực bỏ đi, không thì giữ làm hình. Hai dòng sát nhau: điểm thuộc dòng gần hơn (không tô lẹm dòng kia)
+    # OCR đọc trùng một dòng hai lần (bản trùng không thành chữ): mực của bản trùng cũng là của dòng đã thành chữ
+    kept_r = [pymupdf.Rect(s["bbox"]) for s in spans_all if id(s) in kept_ids]
+    kept_ids = set(kept_ids)
+    for s in spans_all:
+        if id(s) not in kept_ids:
+            b = pymupdf.Rect(s["bbox"])
+            if any((b & q).get_area() > 0.5 * b.get_area() for q in kept_r if q.intersects(b)):
+                kept_ids.add(id(s))
+    dist = np.full((H, W), np.inf, np.float32)
+    own_kept = np.zeros((H, W), bool)
+    ys = np.arange(H, dtype=np.float32)[:, None] / k
+    xs = np.arange(W, dtype=np.float32)[None, :] / k
+    for s in spans_all:
+        b = pymupdf.Rect(s["bbox"])
+        sz = max(4.0, s["size"])
+        x0, x1 = int(max(0, (b.x0 - 1.5) * k)), int(min(W, (b.x1 + 1.5) * k + 1))
+        y0, y1 = int(max(0, (b.y0 - 0.45 * sz) * k)), int(min(H, (b.y1 + 0.25 * sz) * k + 1))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        yy, xx = ys[y0:y1], xs[:, x0:x1]
+        d = np.maximum(np.maximum(b.y0 - yy, 0), np.maximum(yy - b.y1, 0)) + \
+            np.maximum(np.maximum(b.x0 - xx, 0), np.maximum(xx - b.x1, 0))
+        sub = dist[y0:y1, x0:x1]
+        better = d < sub
+        sub[better] = d[better]
+        own_kept[y0:y1, x0:x1][better] = id(s) in kept_ids
+    keep = ink & ~own_kept
+    if not keep.any():
+        return []
+    gone = ink & own_kept                      # mực của chữ đã thành chữ trong Word (nới 1 điểm: cả mép nét)
+    g1 = gone.copy()
+    g1[1:] |= gone[:-1]
+    g1[:-1] |= gone[1:]
+    g1[:, 1:] |= gone[:, :-1]
+    g1[:, :-1] |= gone[:, 1:]
+    gone = g1 & ~keep
+    # gom nét thành từng chữ / cụm: các nét cách nhau dưới khoảng gap thì chung một hình
+    sizes = [s["size"] for s in spans_all if id(s) in kept_ids] or [11.0]
+    med = statistics.median(sizes)
+    gx, gy = max(2, int(0.3 * med * k)), 1     # theo chiều dọc gần như không nới: hai dòng viết tay không dính nhau
+    grow = keep.copy()
+    for sh in range(1, gx + 1):
+        grow[:, sh:] |= keep[:, :-sh]
+        grow[:, :-sh] |= keep[:, sh:]
+    g2 = grow.copy()
+    for sh in range(1, gy + 1):
+        g2[sh:] |= grow[:-sh]
+        g2[:-sh] |= grow[sh:]
+    hi_pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+    HH, WW = hi_pix.height, hi_pix.width
+    big = np.frombuffer(hi_pix.samples, np.uint8).reshape(HH, hi_pix.stride)[:, :WW * 3].reshape(HH, WW, 3)
+    K = hi_pix.width / W                       # tỉ lệ ảnh nét / ảnh dò
+    comps = _components(g2)
+    # dấu thanh, dấu mũ viết tay tách khỏi chữ (chỉ nới dọc 1 điểm): gộp vào cụm ngay bên dưới
+    small = med * k
+    comps.sort(key=lambda c: -(c[2] - c[0]) * (c[3] - c[1]))      # cụm lớn trước, dấu nhỏ gộp vào sau
+    merged = []
+    for c in comps:
+        y0, x0, y1, x1, rs = c
+        if y1 - y0 < 0.5 * small and x1 - x0 < 0.9 * small:
+            best = None
+            for j, o in enumerate(merged):
+                if o[1] < x1 + 1 and x0 < o[3] + 1 and 0 <= o[0] - y1 <= 0.6 * small and (o[2] - o[0]) >= 0.5 * small:
+                    if best is None or o[0] < merged[best][0]:
+                        best = j
+            if best is not None:
+                o = merged[best]
+                merged[best] = (min(o[0], y0), min(o[1], x0), max(o[2], y1), max(o[3], x1), o[4] + rs)
+                continue
+        merged.append(c)
+    out = []
+    for y0, x0, y1, x1, rs in merged:
+        comp = np.zeros((y1 - y0, x1 - x0), bool)
+        for y, xa, xb in rs:
+            comp[y - y0, xa - x0:xb - x0] = True
+        own = comp & keep[y0:y1, x0:x1]
+        n = int(own.sum())
+        if n < 4 or (n < 10 and (y1 - y0) * (x1 - x0) < 40):
+            continue                           # đốm bụi, chấm lẻ của bản scan
+        # khung hình: sát phần mực, nới 1 điểm ảnh dò
+        oy, ox = np.nonzero(own)
+        ty0, ty1 = max(0, y0 + int(oy.min()) - 1), min(H, y0 + int(oy.max()) + 2)
+        tx0, tx1 = max(0, x0 + int(ox.min()) - 1), min(W, x0 + int(ox.max()) + 2)
+        # vùng được hiện: cả cụm (nét mảnh, nhạt ở mép cũng giữ), trừ chỗ mực của chữ đã thành chữ trong Word
+        mg = comp[ty0 - y0:ty1 - y0, tx0 - x0:tx1 - x0] & ~gone[ty0:ty1, tx0:tx1]
+        Y0, Y1 = int(ty0 * K), min(HH, int(ty1 * K) + 1)
+        X0, X1 = int(tx0 * K), min(WW, int(tx1 * K) + 1)
+        if Y1 - Y0 < 2 or X1 - X0 < 2:
+            continue
+        crop = big[Y0:Y1, X0:X1].astype(np.int16)
+        iy = np.minimum(((np.arange(Y0, Y1) / K).astype(int) - ty0), mg.shape[0] - 1)
+        ix = np.minimum(((np.arange(X0, X1) / K).astype(int) - tx0), mg.shape[1] - 1)
+        allow = mg[iy[:, None], ix[None, :]]
+        clo = crop.min(axis=2)
+        area = (ty1 - ty0) * (tx1 - tx0)
+        if area > 3000 and n > 0.35 * area:   # ảnh chụp / vùng tô đặc: giữ nguyên nền, không làm trong suốt
+            alpha = np.where(allow, 255, 0)
+        else:
+            # giấy → trong suốt; mực → độ phủ theo độ tối, màu tính ngược để đặt lên giấy trắng ra đúng màu bản scan
+            # (không bị nhạt đi): màu gốc p = a·c + (1 − a)·255  →  c = 255 − (255 − p) / a
+            a = np.clip((245 - clo) / 110.0, 0.0, 1.0) * allow
+            safe = np.maximum(a, 0.05)[:, :, None]
+            crop = np.clip(255 - (255 - crop) / safe, 0, 255).astype(np.int16)
+            alpha = (a * 255).astype(np.int16)
+        rgba = np.dstack([crop, alpha]).astype(np.uint8)
+        pm = pymupdf.Pixmap(pymupdf.csRGB, X1 - X0, Y1 - Y0, rgba.tobytes(), 1)
+        rect = pymupdf.Rect(X0 / K / k, Y0 / K / k, X1 / K / k, Y1 / K / k)
+        out.append((rect, pm.tobytes("png")))
+    return out
+
+
 def convert(doc, out: str, dpi: int = 200, progress=None, boxes: str = "wps") -> None:
     from docx import Document
     from docx.enum.section import WD_SECTION
@@ -396,9 +583,15 @@ def convert(doc, out: str, dpi: int = 200, progress=None, boxes: str = "wps") ->
         rot = page.rotation
         ocr = rot == 0 and tools.is_ocr_page(page)     # bản scan đã OCR: dùng lớp chữ ẩn làm chữ thật trong Word
         lines = _lines(page, ocr) if rot == 0 else []  # trang bị xoay: giữ cả trang thành ảnh cho chắc đúng
+        spans_all = [sp for _r, sps in lines for sp in sps if sp["text"].strip()] if ocr else []
         ocr_items = _ocr_lines(page, lines) if ocr else []
+        pics = None
         if ocr:                                        # chỉ các dòng chữ thật mới tô trắng trên ảnh nền
             lines = [(r, words) for r, words, _st, _sz in ocr_items]
+            try:      # phần mực không thành chữ: từng hình nhỏ riêng thay cho một ảnh nền cả trang
+                pics = _ocr_pictures(page, spans_all, {id(sp) for _r, ws, _st, _sz in ocr_items for sp in ws}, dpi)
+            except Exception:
+                pics = None                            # (thiếu numpy...) dùng ảnh nền cả trang như cũ
         W, H = page.rect.width, page.rect.height
         s = min(1.0, WORD_MAX / max(W, H))
         sec = wd.sections[0] if pno == 0 else wd.add_section(WD_SECTION.NEW_PAGE)
@@ -409,11 +602,20 @@ def convert(doc, out: str, dpi: int = 200, progress=None, boxes: str = "wps") ->
         pf = para.paragraph_format
         pf.space_before = pf.space_after = Pt(0)
         pf.line_spacing = Pt(1)
-        img, _ext = _background(doc, pno, lines, dpi, ocr)
-        rid, _image = wd.part.get_or_add_image(io.BytesIO(img))
         z = 1
-        para._p.append(parse_xml(_anchor(oid, 0, 0, W * s, H * s, z, True, _picture(oid, rid, W * s, H * s))))
-        oid += 1
+        if pics is None:
+            img, _ext = _background(doc, pno, lines, dpi, ocr)
+            rid, _image = wd.part.get_or_add_image(io.BytesIO(img))
+            para._p.append(parse_xml(_anchor(oid, 0, 0, W * s, H * s, z, True, _picture(oid, rid, W * s, H * s))))
+            oid += 1
+        else:
+            for pr, png in pics:
+                rid, _image = wd.part.get_or_add_image(io.BytesIO(png))
+                z += 1
+                pw, ph = pr.width * s, pr.height * s
+                para._p.append(parse_xml(_anchor(oid, pr.x0 * s, pr.y0 * s, pw, ph, z, False,
+                                                 _picture(oid, rid, pw, ph))))
+                oid += 1
         for r, _words, styled, size in ocr_items:
             z += 1
             line_h = max(r.height * s, 1.0)
