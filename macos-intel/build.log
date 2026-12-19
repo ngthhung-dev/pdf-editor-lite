@@ -1,0 +1,110 @@
+Build PDF Editor Lite (macOS x86_64) - 2026-12-19 02:26:16
+02:26:16  1/7  Python va thu vien
+  02:27:27  thu vien chinh: OK (cryptography 48.0.1,pymupdf 1.28.2,PySide6_Essentials 6.12.1,
+  02:27:39  pdf2docx : OK
+  02:27:40  python-pkcs11 : OK
+  02:27:47  rapidocr : OK
+  02:28:05  onnxruntime : OK
+  02:28:10  pyinstaller : OK
+02:28:10  2/7  Model tieng Viet/Latin cua RapidOCR
+  02:28:25  model latin: OK
+02:28:25  3/7  Du lieu ngon ngu Tesseract (vie, eng, osd)
+02:28:27  4/7  Dong goi app (.app) bang PyInstaller
+/Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/dist/PDF Editor Lite.app: replacing existing signature
+--- cv2 trong goi:
+/Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/dist/PDF Editor Lite.app/Contents/Frameworks/cv2:
+total 162864
+drwxr-xr-x   21 runner  staff       672 Dec 19 02:31 __dot__dylibs
+lrwxr-xr-x    1 runner  staff        31 Dec 19 02:31 __init__.py -> ../../Resources/cv2/__init__.py
+drwxr-xr-x   15 runner  staff       480 Dec 19 02:31 .
+drwxr-xr-x  108 runner  staff      3456 Dec 19 02:31 ..
+lrwxr-xr-x    1 runner  staff        13 Dec 19 02:31 .dylibs -> __dot__dylibs
+lrwxr-xr-x    1 runner  staff        31 Dec 19 02:31 config-3.py -> ../../Resources/cv2/config-3.py
+lrwxr-xr-x    1 runner  staff        29 Dec 19 02:31 config.py -> ../../Resources/cv2/config.py
+-rwxr-xr-x    1 runner  staff  83382864 Dec 19 02:31 cv2.abi3.so
+lrwxr-xr-x    1 runner  staff        24 Dec 19 02:31 data -> ../../Resources/cv2/data
+lrwxr-xr-x    1 runner  staff        38 Dec 19 02:31 load_config_py3.py -> ../../Resources/cv2/load_config_py3.py
+lrwxr-xr-x    1 runner  staff        31 Dec 19 02:31 mat_wrapper -> ../../Resources/cv2/mat_wrapper
+lrwxr-xr-x    1 runner  staff        24 Dec 19 02:31 misc -> ../../Resources/cv2/misc
+lrwxr-xr-x    1 runner  staff        26 Dec 19 02:31 typing -> ../../Resources/cv2/typing
+lrwxr-xr-x    1 runner  staff        25 Dec 19 02:31 utils -> ../../Resources/cv2/utils
+lrwxr-xr-x    1 runner  staff        30 Dec 19 02:31 version.py -> ../../Resources/cv2/version.py
+
+/Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/dist/PDF Editor Lite.app/Contents/Resources/cv2:
+total 48
+-rw-r--r--    1 runner  staff  6780 Dec 19 02:31 __init__.py
+drwxr-xr-x   14 runner  staff   448 Dec 19 02:31 .
+drwxr-xr-x  108 runner  staff  3456 Dec 19 02:31 ..
+lrwxr-xr-x    1 runner  staff    28 Dec 19 02:31 .dylibs -> ../../Frameworks/cv2/.dylibs
+-rw-r--r--    1 runner  staff   724 Dec 19 02:31 config-3.py
+-rw-r--r--    1 runner  staff   109 Dec 19 02:31 config.py
+lrwxr-xr-x    1 runner  staff    32 Dec 19 02:31 cv2.abi3.so -> ../../Frameworks/cv2/cv2.abi3.so
+drwxr-xr-x    3 runner  staff    96 Dec 19 02:31 data
+-rw-r--r--    1 runner  staff   244 Dec 19 02:31 load_config_py3.py
+drwxr-xr-x    3 runner  staff    96 Dec 19 02:31 mat_wrapper
+drwxr-xr-x    4 runner  staff   128 Dec 19 02:31 misc
+drwxr-xr-x    3 runner  staff    96 Dec 19 02:31 typing
+drwxr-xr-x    3 runner  staff    96 Dec 19 02:31 utils
+-rw-r--r--    1 runner  staff    91 Dec 19 02:31 version.py
+  02:31:32  dung luong .app: 520 MB
+02:31:32  5/7  Tu kiem tra ban dong goi
+{
+ "version": "1.0.54",
+ "build": "",
+ "frozen": true,
+ "app_dir": "/Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/dist/PDF Editor Lite.app/Contents/MacOS",
+ "pymupdf": "1.28.2:",
+ "pyhanko": true,
+ "pkcs11": true,
+ "pdf2docx": true,
+ "openpyxl": "3.1.5",
+ "fonts": true,
+ "tessdata": [
+  "chi_sim",
+  "chi_tra",
+  "eng",
+  "jpn",
+  "kor",
+  "vie"
+ ],
+ "rapidocr": true,
+ "soffice": null,
+ "data_dir": "/Users/runner/Library/Application Support/PDF Editor Lite",
+ "tesseract_run": "Hello OCR 123",
+ "rapidocr_run": {
+  "multi": [
+   "Hello OCR 123"
+  ],
+  "latin": [
+   "Hello OCR 123"
+  ]
+ },
+ "hoan_tac_file_lon": {
+  "che_do_noi_duoi": true,
+  "van_noi_duoi_sau_hoan_tac": true,
+  "dung": true,
+  "file_tam_da_xoa": true
+ }
+}02:31:50  6/7  LibreOffice
+  02:31:50  LibreOffice phien ban 25.8.7 (x86_64)
+  02:31:56  LibreOffice.dmg: 305 MB
+pkgbuild: Adding top-level postinstall script
+pkgbuild: Wrote package to /Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/pkgs/lo.pkg
+pkgbuild: Adding top-level postinstall script
+pkgbuild: Wrote package to /Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/pkgs/ai.pkg
+02:32:07  7/7  Tao bo cai .pkg
+pkgbuild: Inferring bundle components from contents of /Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/root
+pkgbuild: Writing new component property list to /Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/comp.plist
+pkgbuild: Reading components from /Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/comp.plist
+pkgbuild: Adding component at PDF Editor Lite.app/Contents/Frameworks/PySide6/Qt/lib/QtWidgets.framework
+pkgbuild: Adding component at PDF Editor Lite.app/Contents/Frameworks/Python.framework
+pkgbuild: Adding component at PDF Editor Lite.app
+pkgbuild: Adding component at PDF Editor Lite.app/Contents/Frameworks/PySide6/Qt/lib/QtCore.framework
+pkgbuild: Adding component at PDF Editor Lite.app/Contents/Frameworks/PySide6/Qt/lib/QtSvg.framework
+pkgbuild: Adding component at PDF Editor Lite.app/Contents/Frameworks/PySide6/Qt/lib/QtDBus.framework
+pkgbuild: Adding component at PDF Editor Lite.app/Contents/Frameworks/PySide6/Qt/lib/QtGui.framework
+pkgbuild: Adding component at PDF Editor Lite.app/Contents/Frameworks/PySide6/Qt/lib/QtPrintSupport.framework
+pkgbuild: Adding component at PDF Editor Lite.app/Contents/Frameworks/PySide6/Qt/lib/QtNetwork.framework
+pkgbuild: Wrote package to /Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/pkgs/app.pkg
+productbuild: Wrote product to /Users/runner/work/pdf-editor-lite/pdf-editor-lite/build_mac/output/PDF-Editor-Lite-1.0.54-macOS-Intel.pkg
+  02:32:52  XONG: PDF-Editor-Lite-1.0.54-macOS-Intel.pkg  522 MB

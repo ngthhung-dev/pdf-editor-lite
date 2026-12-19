@@ -1,0 +1,81 @@
+Build PDF Editor Lite - 2026-12-19 02:26:10
+02:26:10  1/8  Python va thu vien
+  02:26:11  Python dung de build: 3.12.10 C:\hostedtoolcache\windows\Python\3.12.10\x64\python.exe
+  02:26:39  thu vien chinh: OK
+  02:27:08  PyInstaller: bo nap tu bien dich tu ma nguon: OK
+  02:27:12  pdf2docx : OK
+  02:27:14  python-pkcs11 : OK
+  02:27:18  rapidocr : OK
+  02:27:19  onnxruntime : OK
+02:27:19  2/8  Model tieng Viet/Latin cua RapidOCR (tai san de may nguoi dung khong can mang)
+  02:27:25  model latin: OK
+  02:27:25  file model latin trong goi: korean_PP-OCRv5_rec_mobile.onnx latin_PP-OCRv5_rec_mobile.onnx
+02:27:25  3/8  Du lieu ngon ngu Tesseract (vie, eng, osd, chi_sim, chi_tra, jpn, kor)
+  02:27:25  tai: https://raw.githubusercontent.com/tesseract-ocr/tessdata/main/vie.traineddata
+  02:27:26    xong: 7 MB
+  02:27:26  tai: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata
+  02:27:26    xong: 4 MB
+  02:27:26  tai: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/osd.traineddata
+  02:27:26    xong: 10 MB
+  02:27:26  tai: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata
+  02:27:26    xong: 2 MB
+  02:27:26  tai: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_tra.traineddata
+  02:27:26    xong: 2 MB
+  02:27:26  tai: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/jpn.traineddata
+  02:27:27    xong: 2 MB
+  02:27:27  tai: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/kor.traineddata
+  02:27:27    xong: 2 MB
+02:27:27  4/8  Dong goi app bang PyInstaller
+  02:28:50  dung luong ban dong goi: 546 MB
+02:28:50  5/8  Tu kiem tra ban dong goi
+{
+ "version": "1.0.54",
+ "build": "",
+ "frozen": true,
+ "app_dir": "D:\\a\\pdf-editor-lite\\pdf-editor-lite\\build_win\\dist\\PDFEditorLite",
+ "pymupdf": "2.3:",
+ "pyhanko": true,
+ "pkcs11": true,
+ "pdf2docx": true,
+ "openpyxl": "3.1.5",
+ "fonts": true,
+ "tessdata": [
+  "chi_sim",
+  "chi_tra",
+  "eng",
+  "jpn",
+  "kor",
+  "vie"
+ ],
+ "rapidocr": true,
+ "soffice": null,
+ "data_dir": "C:\\Users\\runneradmin\\AppData\\Roaming\\PDF Editor Lite",
+ "tesseract_run": "Hello OCR 123",
+ "rapidocr_run": {
+  "multi": [
+   "Hello OCR 123"
+  ],
+  "latin": [
+   "Hello OCR 123"
+  ]
+ },
+ "hoan_tac_file_lon": {
+  "che_do_noi_duoi": true,
+  "van_noi_duoi_sau_hoan_tac": true,
+  "dung": true,
+  "file_tam_da_xoa": true
+ }
+}
+  02:28:58  khoi dong lan 1 (giay tu luc tao tien trinh): {"python": 0.213, "qt": 0.296, "lock": 0.304, "splash": 0.529, "import": 0.629, "vi": 0.63, "icon": 0.632, "fusion": 0.635, "style": 0.635, "so_phong": 157, "fonts": 0.636, "textuse": 0.637, "mainwindow": 0.686, "window": 0.762, "file": 0.822, "painted": 1.133}
+  02:28:58  khoi dong lan 2 (giay tu luc tao tien trinh): {"python": 0.212, "qt": 0.233, "lock": 0.241, "splash": 0.284, "import": 0.386, "vi": 0.386, "icon": 0.388, "fusion": 0.391, "style": 0.391, "so_phong": 157, "fonts": 0.391, "textuse": 0.393, "mainwindow": 0.438, "window": 0.47, "file": 0.514, "painted": 0.815}
+  02:29:11  khoi dong nhanh: giao file cho ban chay san mat 0.29 giay, ban chay san con song: True
+  02:29:15  khoi dong voi windows:nodirectwrite: {"python": 0.206, "qt": 0.228, "lock": 0.237, "splash": 0.27, "import": 0.37, "vi": 0.37, "icon": 0.372, "fusion": 0.376, "style": 0.376, "so_phong": 154, "fonts": 0.378, "textuse": 0.407, "mainwindow": 0.755, "window": 0.893, "file": 2.824, "painted": 3.127}
+  02:29:16  khoi dong voi windows:fontengine=freetype: {"python": 0.202, "qt": 0.222, "lock": 0.227, "splash": 0.259, "import": 0.355, "vi": 0.357, "icon": 0.359, "fusion": 0.361, "style": 0.361, "so_phong": 102, "fonts": 0.367, "textuse": 0.375, "mainwindow": 0.419, "window": 0.451, "file": 0.801, "painted": 1.115}
+02:29:16  6/8  Tach thanh phan tuy chon (RapidOCR)
+02:29:16  7/8  Tai LibreOffice / Ollama / model dich
+  02:29:16  tham so: NoLibreOffice=False NoOllama=False NoModel=True Model=gemma3:4b
+02:29:16  8/8  Tao file cai bang Inno Setup
+  02:29:16  tuy chon: /DAppVer=1.0.54 /DWithRapid=1 /DWithLO=1 /DWithOllama=1 /DModel=gemma3:4b
+  02:30:16  XONG: PDF-Editor-Lite-1.0.54-Setup.exe  579 MB
+  02:30:17  thong tin PDF-Editor-Lite-1.0.54-Setup.exe: mo ta=[PDF Editor Lite by ngthhung                                 ] phien ban file=[1.0.54              ] san pham=[PDF Editor Lite                                              1.0.54                                            ] cong ty=[ngthhung                                                    ] ban quyen=[Copyright © 2026 ngthhung                                                                           ] ghi chu=[This installation was built with Inno Setup.]
+  02:30:17  thong tin PDFEditorLite.exe: mo ta=[PDF Editor Lite by ngthhung] phien ban file=[1.0.54] san pham=[PDF Editor Lite 1.0.54] cong ty=[ngthhung] ban quyen=[Copyright © 2026 ngthhung] ghi chu=[PDF Editor Lite by ngthhung - Liên hệ: ngthhung.dev@gmail.com - 0968 799 365]
