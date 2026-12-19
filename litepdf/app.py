@@ -3800,7 +3800,8 @@ def start(app, files: list[str], lock, splash=None, background: bool = False) ->
     if splash is not None:
         if files:           # còn mở file: giữ bảng chờ tới khi file mở xong (open_files bên dưới), cửa sổ phủ mờ
             win._ext_card = splash
-            win.loading(splash._text)
+            win.loading("Đang mở " + os.path.basename(files[0])
+                        + (f" và {len(files) - 1} file khác" if len(files) > 1 else "") + "…")
         else:
             splash.finish(win)
             splash = None
@@ -3842,6 +3843,8 @@ def start(app, files: list[str], lock, splash=None, background: bool = False) ->
         def painted():
             launch.mark("painted")
             launch.save_marks()
+            from .loading import save_cache
+            QTimer.singleShot(1500, win, save_cache)     # ảnh thẻ chờ cho lần mở sau (hiện ngay, không chờ phông chữ)
         QTimer.singleShot(0, win, painted)
         if probe:
             def report():

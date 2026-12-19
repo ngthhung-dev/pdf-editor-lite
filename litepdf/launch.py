@@ -124,12 +124,9 @@ def main(argv: list[str]) -> int:
     splash = None
     if not background:      # bảng chờ hiện ngay, trong lúc nạp phần nặng (PyMuPDF, hộp thoại…) và dựng cửa sổ chính
         try:
-            from .loading import LoadingCard
-            if files:
-                text = "Đang mở " + os.path.basename(files[0]) + (f" và {len(files) - 1} file khác" if len(files) > 1 else "") + "…"
-            else:
-                text = "Đang khởi động…"
-            splash = LoadingCard("PDF Editor Lite", text)
+            from .loading import OPEN_TEXT, START_TEXT, LoadingCard
+            # chữ chung (có ảnh chụp sẵn nên hiện ngay); tên file hiện ngay sau đó, khi phông chữ đã nạp xong
+            splash = LoadingCard("PDF Editor Lite", OPEN_TEXT if files else START_TEXT)
             splash.show_now()
         except Exception:
             splash = None
