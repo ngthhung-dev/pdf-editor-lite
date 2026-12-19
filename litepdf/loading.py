@@ -6,9 +6,52 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
+import os
+import sys
+
 W, H = 380, 132
+START_TEXT = "Đang khởi động…"
+OPEN_TEXT = "Đang mở tài liệu…"
 CARD_BG = QColor(255, 255, 255, 185)        # nền thẻ trắng trong suốt một phần
 CARD_BORDER = QColor(160, 166, 175, 60)         # viền rất nhạt
+
+
+def _cache_file(kind: str, dpr: float) -> str:
+    """Ảnh chụp sẵn của thẻ chờ (vẽ ở lần mở app trước). Lần mở đầu tiên sau khi bật máy, Qt phải đọc danh sách
+    phông chữ của máy (máy nhiều phông mất vài giây) rồi mới vẽ được chữ: dùng ảnh có sẵn thì thẻ hiện ngay."""
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("APPDATA") if sys.platform.startswith("win") else \
+            os.path.join(os.path.expanduser("~"), "Library", "Application Support") if sys.platform == "darwin" else \
+            os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+        d = os.path.join(base or os.path.expanduser("~"), "PDF Editor Lite")
+    else:
+        d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+    return os.path.join(d, f"loading_{kind}_{int(round(dpr * 100))}.png")
+
+
+def _dpr() -> float:
+    scr = QApplication.primaryScreen()
+    return scr.devicePixelRatio() if scr is not None else 1.0
+
+
+def save_cache() -> None:
+    """Vẽ sẵn thẻ chờ ra ảnh (gọi khi app đã mở xong, phông chữ đã nạp) cho lần mở sau."""
+    try:
+        from PySide6.QtGui import QImage
+        dpr = _dpr()
+        for kind, text in (("start", START_TEXT), ("open", OPEN_TEXT)):
+            card = LoadingCard("PDF Editor Lite", text, use_cache=False)
+            img = QImage(int(W * dpr), int(H * dpr), QImage.Format_ARGB32_Premultiplied)
+            img.setDevicePixelRatio(dpr)
+            img.fill(0)
+            card.render(img)
+            card.deleteLater()
+            f = _cache_file(kind, dpr)
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            img.save(f + ".tmp.png", "PNG")
+            os.replace(f + ".tmp.png", f)
+    except Exception:
+        pass
 
 
 class LoadingCard(QWidget):
@@ -19,9 +62,22 @@ class LoadingCard(QWidget):
     Nền thẻ trong suốt một phần.
     Việc đang chạy chặn luồng giao diện, nên thẻ được vẽ ngay khi hiện (paint_now) thay vì chờ vòng sự kiện."""
 
-    def __init__(self, title: str, text: str, parent: QWidget | None = None, card: bool = True):
+    def __init__(self, title: str, text: str, parent: QWidget | None = None, card: bool = True,
+                 use_cache: bool = True):
         super().__init__(parent)
         self._title, self._text, self._card = title, text, card
+        self._shot = None              # ảnh chụp sẵn của thẻ (không cần phông chữ để vẽ)
+        if parent is None and use_cache:
+            try:
+                from PySide6.QtGui import QPixmap
+                f = _cache_file("start" if text == START_TEXT else "open", _dpr())
+                if os.path.isfile(f):
+                    pm = QPixmap(f)
+                    if not pm.isNull():
+                        pm.setDevicePixelRatio(_dpr())
+                        self._shot = pm
+            except Exception:
+                self._shot = None
         if parent is None:
             self.setWindowFlags(Qt.SplashScreen | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
             self.setAttribute(Qt.WA_TranslucentBackground)
@@ -35,7 +91,9 @@ class LoadingCard(QWidget):
 
     # ------------------------------------------------------------------ hiện / ẩn
     def set_text(self, text: str) -> None:
-        self._text = text
+        if text != self._text:
+            self._text = text
+            self._shot = None          # chữ khác ảnh chụp sẵn: vẽ lại bằng phông chữ (lúc này đã nạp)
         self.paint_now()
 
     def show_now(self) -> None:
@@ -62,6 +120,11 @@ class LoadingCard(QWidget):
 
     # ------------------------------------------------------------------ vẽ
     def paintEvent(self, _ev):
+        if self._shot is not None and self.parentWidget() is None:
+            p = QPainter(self)
+            p.drawPixmap(0, 0, self._shot)
+            p.end()
+            return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         if self.parentWidget() is not None:     # lớp phủ cả cửa sổ trong suốt (chỉ để chặn bấm chuột lúc chờ)
