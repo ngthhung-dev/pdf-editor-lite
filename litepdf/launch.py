@@ -123,13 +123,18 @@ def main(argv: list[str]) -> int:
     mark("lock")
     splash = None
     if not background:      # bảng chờ hiện ngay, trong lúc nạp phần nặng (PyMuPDF, hộp thoại…) và dựng cửa sổ chính
-        try:
-            from .loading import OPEN_TEXT, START_TEXT, LoadingCard
-            # chữ chung (có ảnh chụp sẵn nên hiện ngay); tên file hiện ngay sau đó, khi phông chữ đã nạp xong
-            splash = LoadingCard("PDF Editor Lite", OPEN_TEXT if files else START_TEXT)
-            splash.show_now()
-        except Exception:
-            splash = None
+        # Windows: cửa sổ gốc vẽ ảnh có sẵn, hiện ngay (bảng vẽ bằng Qt phải chờ Qt đọc hết phông chữ của máy, lần mở
+        # đầu sau khi bật máy mất cả chục giây mới hiện)
+        from .native_splash import show as native_show
+        splash = native_show("open" if files else "start")
+        if splash is None:
+            try:
+                from .loading import OPEN_TEXT, START_TEXT, LoadingCard
+                # chữ chung (có ảnh chụp sẵn nên hiện ngay); tên file hiện ngay sau đó, khi phông chữ đã nạp xong
+                splash = LoadingCard("PDF Editor Lite", OPEN_TEXT if files else START_TEXT)
+                splash.show_now()
+            except Exception:
+                splash = None
         mark("splash")
     from .app import start
     mark("import")
